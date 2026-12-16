@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主厨从不吼人 · 错误也是一条消息（pi 第 2 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（厨房事故剧）—— */
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 14px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.system { background: #8a8378; }
+  .role.user { background: #3d6fd4; }
+  .role.assistant { background: var(--accent); }
+  .role.toolResult { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #log li {
+    list-style: none;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+
+  /* SVG 内部 */
+  .figure { transition: transform .3s ease; transform-box: fill-box; transform-origin: center; }
+  .station.active .figure { transform: scale(1.1); }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .45; }
+  .name { font-size: 17px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 12px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+  #bubble { transition: opacity .4s ease; }
+
+  /* 厨房状态屏 */
+  #screen rect { transition: fill .3s ease; }
+  #screen.error rect { fill: var(--accent); }
+  #screen.error #screenText { fill: #fff; }
+  #screenText { font-size: 15px; font-weight: 700; fill: var(--ink); }
+
+  /* 炊烟（事故） */
+  #smoke { transition: opacity .4s ease; }
+  #smoke circle { fill: #9c948a; opacity: 0; }
+  #smoke.on circle { animation: rise 2s ease-in-out infinite; }
+  #smoke.on circle:nth-child(2) { animation-delay: -.66s; }
+  #smoke.on circle:nth-child(3) { animation-delay: -1.33s; }
+  @keyframes rise {
+    0%   { opacity: 0; transform: translateY(8px) scale(.7); }
+    30%  { opacity: .7; }
+    100% { opacity: 0; transform: translateY(-30px) scale(1.3); }
+  }
+
+  /* 反面教材：僵局印章 */
+  #stamp { transition: opacity .4s ease; }
+  #stamp rect { fill: rgba(250, 246, 239, .85); stroke: var(--accent); stroke-width: 5; }
+  #stamp text { font-size: 54px; font-weight: 800; fill: var(--accent); letter-spacing: 14px; }
+
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>主厨从不吼人</h1>
+    <p class="sub">第 2 课 · pi 怎么处理出错——错误不是爆炸，是一张写了原因的纸条。点「下一步」看这场事故怎么收场。</p>
+    <div class="legend">
+      <span>你 = <b>用户</b></span>
+      <span>服务员 = <b>Agent</b>（兼领班）</span>
+      <span>主厨 = <b>模型（LLM）</b></span>
+      <span>传菜口 = <b>StreamFn</b></span>
+      <span>账本 = <b>transcript</b></span>
+      <span>后厨广播 = <b>事件（event）</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -60 1000 340" role="img" aria-label="场景：你、服务员、带传菜口的厨房">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+      </defs>
+
+      <line x1="150" y1="165" x2="235" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="400" y1="165" x2="450" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+
+      <!-- 你 -->
+      <g class="station" id="st-you" transform="translate(50,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="30" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#d4552f" stroke="#2b2724" stroke-width="2.5"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">你</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">用户</text>
+      </g>
+
+      <!-- 服务员（兼领班） -->
+      <g class="station" id="st-waiter" transform="translate(255,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 43 48 L 50 54 L 57 48" fill="none" stroke="#2b2724" stroke-width="2"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#2a7f76" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="80" y="66" width="22" height="28" rx="4" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+          <line x1="84" y1="74" x2="98" y2="74" stroke="#2b2724" stroke-width="1.5"/>
+          <line x1="84" y1="81" x2="98" y2="81" stroke="#2b2724" stroke-width="1.5"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">服务员</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">Agent（兼领班，出事时兜底）</text>
+      </g>
+
+      <!-- 厨房外墙 + 传菜口 + 主厨 -->
+      <g class="station" id="st-window" transform="translate(460,20)">
+        <!-- 炊烟 -->
+        <g id="smoke" opacity="0">
+          <circle cx="90" cy="18" r="13"/>
+          <circle cx="140" cy="12" r="16"/>
+          <circle cx="190" cy="18" r="13"/>
+        </g>
+        <!-- 外墙 -->
+        <rect x="0" y="30" width="280" height="200" rx="14" fill="#f3ede2" stroke="#2b2724" stroke-width="2.5"/>
+        <!-- 传菜口窗洞 -->
+        <rect x="50" y="70" width="180" height="100" rx="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <!-- 主厨在窗后 -->
+        <g class="figure">
+          <rect x="116" y="86" width="48" height="17" rx="8" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="116" cy="88" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="140" cy="82" r="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="164" cy="88" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="140" cy="125" r="22" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="133" cy="120" r="2.4" fill="#2b2724"/>
+          <circle cx="147" cy="120" r="2.4" fill="#2b2724"/>
+          <path d="M 132 133 Q 140 139 148 133" fill="none" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <!-- 状态屏（挂在窗下的墙上，画在外墙之后才不会被盖住） -->
+        <g id="screen">
+          <rect x="45" y="192" width="190" height="34" rx="6" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+          <text id="screenText" x="140" y="215" text-anchor="middle">今日正常</text>
+        </g>
+        <!-- 递纸条的缝 -->
+        <rect x="100" y="170" width="80" height="16" rx="6" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <text class="subname" x="140" y="252" text-anchor="middle">传菜口 = StreamFn（这条通道绝不吼人）</text>
+      </g>
+
+      <!-- 对话气泡（卡在半句的草稿） -->
+      <g id="bubble" opacity="0" transform="translate(500,-8)">
+        <rect x="-12" y="-26" width="300" height="40" rx="12" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <path d="M 150 14 L 162 14 L 154 28 z" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text id="bubbleText" x="0" y="0" font-size="15" font-weight="700" fill="#d4552f"></text>
+      </g>
+
+      <!-- 传递物 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-52" y="-17" width="104" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="14" font-weight="700" fill="#2b2724"></text>
+      </g>
+
+      <!-- 反面教材印章 -->
+      <g id="stamp" opacity="0" transform="translate(600,158) rotate(-8)">
+        <rect x="-175" y="-52" width="350" height="104" rx="10"/>
+        <text x="0" y="18" text-anchor="middle">僵局</text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，看一场事故的体面收场。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>账本 <small>transcript：连错误也会钉在这里</small></h2>
+      <ol id="board"><li class="empty">还没有内容。</li></ol>
+      <p class="board-note">关键区别：错误回条也是一条普通消息。抛异常的话，账本上什么都不会留下。</p>
+    </section>
+    <section class="panel">
+      <h2>后厨广播 <small>event：代码里真实的事件名</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：StreamFn 契约 <code>types.ts:27–37</code> · 读到 error 的硬退出 <code>agent-loop.ts:254–265</code> · 领班兜底 <code>agent.ts:548–564</code>（handleRunFailure）。程序员版见 whitenote 带读计划第 2 轮。</p>
+</div>
+
+<script>
+  // 包裹落点（与 SVG 坐标一致）
+  const POS = {
+    you: { x: 100, y: 165 },
+    waiter: { x: 318, y: 165 },
+    window: { x: 560, y: 165 },
+  };
+
+  // 9 步剧本。场景字段（screen/smoke/stamp）每步都显式声明，
+  // 保证「界面状态 = 已播放步数的函数」，回退时重放即可。
+  const steps = [
+    {
+      from: "you", to: "waiter", label: "点单",
+      caption: "你今天又来点单：「来一份番茄炒蛋」——和昨天一样的开场",
+      log: { code: "agent_start + message_start / message_end（user）", gloss: "开门营业；点单钉进账本" },
+      board: { role: "user", text: "来一份番茄炒蛋" },
+      screen: "ok", smoke: false, stamp: false,
+    },
+    {
+      from: "waiter", to: "window", label: "点单（转抄）",
+      bubble: "今天的番茄炒蛋，首先要把番茄……",
+      caption: "服务员把点单从传菜口递进厨房，主厨开始写回条——这条通道就叫 StreamFn",
+      log: { code: "turn_start + message_start（assistant）+ message_update × N", gloss: "厨房开写，边写边播" },
+      screen: "writing", smoke: false, stamp: false,
+    },
+    {
+      bubbleFreeze: "今天的番茄炒",
+      caption: "事故！菜市场关门了（网络中断）。但看清楚：传菜口没有爆炸，厨房没有吼——只有烟",
+      log: { code: "StreamFn 契约（types.ts:27–31）", gloss: "这条通道绝不 throw；出事也要递出一张纸条" },
+      screen: "error", smoke: true, stamp: false,
+    },
+    {
+      from: "window", to: "waiter", label: "回条：做不了",
+      caption: "主厨递出一张正式回条：「今天做不了。原因：菜市场关门了。」——错误被写成一条普通消息，不是砸盘子",
+      log: { code: "message_end（assistant · stopReason:\"error\"）", gloss: "回条钉进账本，原因写在 errorMessage 里" },
+      board: { role: "assistant", text: "做不了。原因：菜市场关门了（stopReason:\"error\"）" },
+      screen: "error", smoke: true, stamp: false,
+    },
+    {
+      caption: "服务员读到 stopReason:\"error\"——不再追第二轮、不碰任何工具，直接进入收尾（agent-loop.ts:254 的硬退出）",
+      log: { code: "finishTurn → turn_end", gloss: "这张错误回条随本轮一起归档" },
+      screen: "error", smoke: true, stamp: false,
+    },
+    {
+      caption: "打烊广播照常响起。大厅今天看到的剧目和成功那天一字不差：开单 → 回条 → 归档 → 打烊——UI 只需要会演一个剧本",
+      log: { code: "agent_end", gloss: "run 结束；错误回条就在 messages 里" },
+      screen: "closed", smoke: true, stamp: false,
+    },
+    {
+      stamp: true,
+      caption: "反面教材：假如主厨会「吼人」（抛异常）——广播永远停在 message_update，message_end / turn_end / agent_end 全都不来，屏幕卡在半句话，账本上什么都没留下",
+      log: { code: "（没有广播）", gloss: "这就是异常方案的死局：每种事故都得单独写剧本" },
+      screen: "error", smoke: true, stamp: true,
+    },
+    {
+      bubble: "",
+      caption: "那如果连后厨流程自己都崩了呢？领班（还是那位服务员）亲自补写一张纸条，把 message_start / message_end / turn_end / agent_end 全部补齐——大厅永远看到完整剧目（agent.ts:548 handleRunFailure）",
+      log: { code: "handleRunFailure：补发 4 条广播", gloss: "承诺：任何结局都走同一套事件序列" },
+      board: { role: "assistant", text: "后厨失联。原因：（异常信息）（领班补写）" },
+      screen: "closed", smoke: false, stamp: false,
+    },
+    {
+      from: "you", to: "waiter", label: "新点单",
+      caption: "错误留在账本里的回报：下次点单主厨翻账本就看到上次失败的原因，自己就换了方案——这就是「继续/重试」能自愈的原因。你按「停止」时，递出的也是同一种纸条（stopReason:\"aborted\"）",
+      log: { code: "aborted 与 error：同一管线的两种原因", gloss: "纸条格式不变，大厅剧本不变" },
+      board: { role: "user", text: "那……换成青椒炒蛋？" },
+      screen: "ok", smoke: false, stamp: false,
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const bubble = document.getElementById("bubble");
+  const bubbleText = document.getElementById("bubbleText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const screenEl = document.getElementById("screen");
+  const screenText = document.getElementById("screenText");
+  const smokeEl = document.getElementById("smoke");
+  const stampEl = document.getElementById("stamp");
+
+  let current = 0;
+  let typingTimer = null;
+
+  const INITIAL_CAPTION = "点「下一步」，看一场事故的体面收场。";
+  const END_CAPTION = "自测题：事故发生在「正在写」的半路上，账本最后留下什么？——一张写着原因的回条（stopReason:\"error\"）。异常从来不会出现在这本账本里。";
+  const SCREEN_TEXT = { ok: "今日正常", writing: "主厨正在写…", error: "厨房异常！", closed: "已收档" };
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  // 往回找最近一次声明了该字段的步骤；都没声明就用兜底值。
+  // 这让「任意时刻的画面」只由已播放步数决定，是回退正确性的关键。
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  // 往回找最近一次声明的气泡状态：bubble（打字机/空=隐藏）、bubbleFreeze（事故冻住的半句）
+  function bubbleAt(n) {
+    for (let i = n - 1; i >= 0; i--) {
+      const s = steps[i];
+      if (s.bubbleFreeze !== undefined) return { mode: "instant", text: s.bubbleFreeze };
+      if (s.bubble !== undefined) {
+        if (s.bubble === "") return { mode: "hide" };
+        return { mode: s.noType ? "instant" : "type", text: s.bubble };
+      }
+    }
+    return { mode: "none" };
+  }
+
+  function applyScene(n) {
+    const screen = fieldAt(n, "screen", "ok");
+    screenEl.classList.toggle("error", screen === "error");
+    screenText.textContent = SCREEN_TEXT[screen];
+    smokeEl.classList.toggle("on", fieldAt(n, "smoke", false));
+    smokeEl.setAttribute("opacity", fieldAt(n, "smoke", false) ? "1" : "0");
+    stampEl.setAttribute("opacity", fieldAt(n, "stamp", false) ? "1" : "0");
+  }
+
+  function highlight(name) {
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active");
+    if (name) stationEl(name).classList.add("active");
+  }
+
+  function dimPast(stepIndex) {
+    const touched = steps.slice(0, stepIndex).flatMap(s => [s.from, s.to]).filter(Boolean);
+    const now = steps[stepIndex];
+    const focus = new Set([...touched.slice(-2), now && now.from, now && now.to].filter(Boolean));
+    for (const el of document.querySelectorAll(".station")) {
+      el.classList.toggle("dim", !focus.has(el.id.replace("st-", "")));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from || !step.to) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function typeBubble(text) {
+    clearInterval(typingTimer);
+    bubbleText.textContent = "";
+    bubble.setAttribute("opacity", "1");
+    let i = 0;
+    typingTimer = setInterval(() => {
+      i++;
+      bubbleText.textContent = text.slice(0, i);
+      if (i >= text.length) clearInterval(typingTimer);
+    }, 90);
+  }
+
+  function showBubbleInstantly(text) {
+    clearInterval(typingTimer);
+    bubbleText.textContent = text;
+    bubble.setAttribute("opacity", "1");
+  }
+
+  // 事故把打字冻在半句：停表，但保留已写出的字
+  function freezeBubble() {
+    clearInterval(typingTimer);
+  }
+
+  function hideBubble() {
+    clearInterval(typingTimer);
+    bubble.setAttribute("opacity", "0");
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;   // 最后一步再点一次即回到第一步
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    highlight(step.to || step.from);
+    dimPast(i);
+    moveParcel(step);
+    const b = bubbleAt(current);
+    if (b.mode === "type") typeBubble(b.text);
+    else if (b.mode === "instant") showBubbleInstantly(b.text);
+    else if (b.mode === "hide") hideBubble();
+    else freezeBubble();
+    if (step.board) addBoardRow(step.board);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  // 回退/循环时整体重放：前 n 步的最终画面，不带动画
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有内容。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active", "dim");
+    for (let i = 0; i < n; i++) {
+      if (steps[i].board) addBoardRow(steps[i].board);
+      addLog(steps[i].log);
+    }
+
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      highlight(last.to || last.from);
+      dimPast(n - 1);
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      const b = bubbleAt(n);
+      if (b.mode === "instant") showBubbleInstantly(b.text);
+      else hideBubble();
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      hideBubble();
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect(); // 强制回流，让下一次移动恢复过渡动画
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) {
+      applyState(0);
+      playStep(0);
+      return;
+    }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+</script>
+</body>
+</html>

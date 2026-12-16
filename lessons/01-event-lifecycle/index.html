@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次点单的旅行 · pi 的 Agent 循环（小白版）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（餐厅比喻）—— */
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 14px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.system { background: #8a8378; }
+  .role.user { background: #3d6fd4; }
+  .role.assistant { background: var(--accent); }
+  .role.toolResult { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #log li {
+    list-style: none;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 240px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+
+  /* SVG 内部 */
+  .figure { transition: transform .3s ease; transform-box: fill-box; transform-origin: center; }
+  .station.active .figure { transform: scale(1.14); }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .45; }
+  .name { font-size: 17px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 12px; fill: var(--muted); }
+  .arrow-label { font-size: 12px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+  #bubble { transition: opacity .4s ease; }
+  .dashline { stroke-dasharray: 6 6; animation: dash 1.4s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -24; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>一次点单的旅行</h1>
+    <p class="sub">pi 的 Agent 循环是怎么干活的——把它想象成一家餐厅。点「下一步」，一步步看一张点单的完整一生。</p>
+    <div class="legend">
+      <span>你 = <b>用户</b></span>
+      <span>服务员 = <b>Agent</b></span>
+      <span>主厨 = <b>模型（LLM）</b></span>
+      <span>助理 = <b>工具</b></span>
+      <span>账本 = <b>transcript</b></span>
+      <span>后厨广播 = <b>事件（event）</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -75 1000 415" role="img" aria-label="餐厅场景：你、服务员、主厨、助理">
+      <!-- 箭头 -->
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2a7f76"/>
+        </marker>
+      </defs>
+      <line x1="150" y1="165" x2="235" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="400" y1="165" x2="490" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="655" y1="165" x2="745" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <path class="dashline" d="M 810 225 C 770 292, 690 292, 652 228" fill="none" stroke="#2a7f76" stroke-width="2" marker-end="url(#headTeal)"/>
+      <text class="arrow-label" x="726" y="290" text-anchor="middle">食材送回厨房</text>
+      <path class="dashline" d="M 320 225 C 275 292, 190 292, 152 228" fill="none" stroke="#2a7f76" stroke-width="2" marker-end="url(#headTeal)"/>
+      <text class="arrow-label" x="234" y="290" text-anchor="middle">成品菜上桌</text>
+
+      <!-- 你 -->
+      <g class="station" id="st-you" transform="translate(50,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="30" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#d4552f" stroke="#2b2724" stroke-width="2.5"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">你</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">用户</text>
+      </g>
+
+      <!-- 服务员 -->
+      <g class="station" id="st-waiter" transform="translate(255,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 43 48 L 50 54 L 57 48" fill="none" stroke="#2b2724" stroke-width="2"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#2a7f76" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="80" y="66" width="22" height="28" rx="4" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+          <line x1="84" y1="74" x2="98" y2="74" stroke="#2b2724" stroke-width="1.5"/>
+          <line x1="84" y1="81" x2="98" y2="81" stroke="#2b2724" stroke-width="1.5"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">服务员</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">Agent（手里拿着账本）</text>
+      </g>
+
+      <!-- 主厨 -->
+      <g class="station" id="st-kitchen" transform="translate(510,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="26" y="-12" width="48" height="18" rx="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="26" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="50" cy="-16" r="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="74" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="50" cy="34" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 22 105 L 22 74 Q 22 58 50 58 Q 78 58 78 74 L 78 105" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="36" y1="76" x2="64" y2="76" stroke="#d4552f" stroke-width="3"/>
+          <line x1="38" y1="86" x2="62" y2="86" stroke="#d4552f" stroke-width="3"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">主厨</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">模型 LLM（只看账本做决定）</text>
+      </g>
+
+      <!-- 助理 -->
+      <g class="station" id="st-assistant" transform="translate(760,60)">
+        <circle class="halo" cx="50" cy="70" r="58" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="46" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 18 105 L 18 74 Q 18 58 46 58 Q 74 58 74 74 L 74 105" fill="#8a6dd6" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="70" y="70" width="34" height="28" rx="5" fill="#c9a227" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="70" y1="84" x2="104" y2="84" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">助理</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">工具（去仓库干活的）</text>
+      </g>
+
+      <!-- 对话气泡 -->
+      <g id="bubble" opacity="0" transform="translate(560,-10)">
+        <rect x="-12" y="-26" width="250" height="40" rx="12" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <path d="M 40 14 L 52 14 L 44 28 z" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text id="bubbleText" x="0" y="0" font-size="16" font-weight="700" fill="#d4552f"></text>
+      </g>
+
+      <!-- 传递物 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-42" y="-17" width="84" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="14" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，一步步看这张点单的旅行。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>账本 <small>transcript：主厨能看到的全部历史</small></h2>
+      <ol id="board"><li class="empty">还没有内容——账本每被钉上一行，广播里一定有一次 message_end。</li></ol>
+      <p class="board-note">注意：主厨「正在写」的时候（message_update），账本上还没有这一行；写完（message_end）才钉上去。</p>
+    </section>
+    <section class="panel">
+      <h2>后厨广播 <small>event：代码里真实的事件名</small></h2>
+      <ul id="log"><li class="empty">安静——每一步开始时，后厨都会广播。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页故事逐字对应真实代码：<code>packages/agent/src/agent-loop.ts</code> 的 <code>runLoop</code>（172–330 行）。想看程序员版，见 whitenote「图解 1/4 – 4/4」。</p>
+</div>
+
+<script>
+  // 包裹位置：每个站点上方箭头线上的落点（与 SVG 坐标一致）
+  const POS = {
+    you: { x: 100, y: 148 },
+    waiter: { x: 318, y: 148 },
+    kitchen: { x: 572, y: 148 },
+    assistant: { x: 828, y: 148 },
+  };
+
+  // 9 步剧本：from/to 是包裹的移动；label 是包裹上写的字；
+  // bubble 是主厨气泡（打字机效果）；board 是钉进账本的一行；log 是后厨广播。
+  const steps = [
+    {
+      from: "you", to: "waiter", label: "点单",
+      caption: "你把点单递给服务员：「帮我看看仓库里有什么」——本轮服务（一次 run）开始了",
+      log: { code: "agent_start", gloss: "饭店开门营业，服务员上岗" },
+    },
+    {
+      from: "waiter", to: "kitchen", label: "工具清单",
+      caption: "服务员先把「今日可借工具清单」送进厨房——主厨只能要清单上有的东西",
+      log: { code: "turn_start · message_start / message_end（system）", gloss: "新一轮开始；工具清单钉上账本" },
+      board: { role: "system", text: "今日可借工具：读仓库、写仓库、计算器" },
+    },
+    {
+      caption: "点单正式记入账本——从现在起，账本上写过的话就是主厨的「记忆」",
+      log: { code: "message_start / message_end（user）", gloss: "你的点单被钉进账本" },
+      board: { role: "user", text: "帮我看看仓库里有什么" },
+    },
+    {
+      from: "waiter", to: "kitchen", label: "账本",
+      bubble: "我需要…食材！",
+      caption: "主厨读账本，开始一个字一个字写回条——大厅此刻只能看到「正在写」，这叫流式（streaming）",
+      log: { code: "message_start（assistant）+ message_update × N", gloss: "主厨开写，边写边播" },
+    },
+    {
+      caption: "回条写完了，结尾居然是「要食材」——主厨没做菜，先要东西（停止原因 stopReason = toolUse）",
+      log: { code: "message_end（assistant · toolCall）", gloss: "回条钉进账本，里面有一条工具请求" },
+      board: { role: "assistant", text: "我需要食材！（toolCall：读仓库）" },
+    },
+    {
+      from: "kitchen", to: "assistant", label: "领料单",
+      caption: "服务员把领料单交给助理——工具开始干活（干活的这段时间，你可以随时按「停止」）",
+      log: { code: "tool_execution_start", gloss: "助理出发去仓库" },
+    },
+    {
+      from: "assistant", to: "kitchen", label: "食材",
+      caption: "助理把食材搬回厨房——注意：先广播「送到了」，然后入库单才钉进账本",
+      log: { code: "tool_execution_update → tool_execution_end（toolResult）", gloss: "搬运中 → 送达；入库单钉上账本" },
+      board: { role: "toolResult", text: "食材已出库：土豆、番茄、鸡蛋" },
+    },
+    {
+      from: "waiter", to: "kitchen", label: "账本（有食材了）",
+      bubble: "菜做好了！",
+      caption: "第二轮开始：主厨看到账本里的食材，这回真正把菜做完，不再要东西",
+      log: { code: "turn_start + message_start / message_end（assistant 最终）", gloss: "第二次请求；最终回答钉上账本" },
+      board: { role: "assistant", text: "仓库里有：土豆、番茄、鸡蛋。（最终回答）" },
+    },
+    {
+      from: "kitchen", to: "you", label: "成品菜",
+      caption: "服务员确认没人插话（steering）、没人排队加单（follow-up），宣布打烊，菜端给你——到这里 prompt() 才返回",
+      log: { code: "turn_end + agent_end", gloss: "本轮归档；整个 run 结束" },
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const bubble = document.getElementById("bubble");
+  const bubbleText = document.getElementById("bubbleText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+
+  let current = 0;       // 已播放的步数
+  let typingTimer = null;
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  function highlight(name) {
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active");
+    if (name) stationEl(name).classList.add("active");
+  }
+
+  function dimPast(stepIndex) {
+    // 已经走过的站点稍微变淡，让视线跟着当前一步走
+    const touched = steps.slice(0, stepIndex).flatMap(s => [s.from, s.to]).filter(Boolean);
+    const now = steps[stepIndex];
+    const focus = new Set([...touched.slice(-3), now && now.from, now && now.to].filter(Boolean));
+    for (const el of document.querySelectorAll(".station")) {
+      el.classList.toggle("dim", !focus.has(el.id.replace("st-", "")));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from || !step.to) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    // 下一帧再移动，保证 CSS transition 生效
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function typeBubble(text) {
+    clearInterval(typingTimer);
+    bubbleText.textContent = "";
+    bubble.setAttribute("opacity", "1");
+    let i = 0;
+    typingTimer = setInterval(() => {
+      i++;
+      bubbleText.textContent = text.slice(0, i);
+      if (i >= text.length) clearInterval(typingTimer);
+    }, 90);
+  }
+
+  function hideBubble() {
+    clearInterval(typingTimer);
+    bubble.setAttribute("opacity", "0");
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    highlight(step.to || step.from);
+    dimPast(i);
+    moveParcel(step);
+    if (step.bubble) typeBubble(step.bubble); else hideBubble();
+    if (step.board) addBoardRow(step.board);
+    addLog(step.log);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  const INITIAL_CAPTION = "点「下一步」，一步步看这张点单的旅行。";
+  const END_CAPTION = "菜上桌，账本完整。这就是一次 prompt 在 pi 里的完整一生（共 " + steps.length + " 步）。";
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;   // 最后一步再点一次即回到第一步，所以永远可点
+  }
+
+  // 界面状态完全由「已播放步数」决定，所以回退 = 把前 n 步重放一遍（不带动画）
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有内容——账本每被钉上一行，广播里一定有一次 message_end。</li>';
+    log.innerHTML = '<li class="empty">安静——每一步开始时，后厨都会广播。</li>';
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active", "dim");
+    clearInterval(typingTimer);
+    bubble.setAttribute("opacity", "0");
+    for (let i = 0; i < n; i++) {
+      if (steps[i].board) addBoardRow(steps[i].board);
+      addLog(steps[i].log);
+    }
+
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      highlight(last.to || last.from);
+      dimPast(n - 1);
+      let parcelStep = null;
+      let bubbleStep = null;
+      for (let i = n - 1; i >= 0; i--) {
+        if (!parcelStep && steps[i].from) parcelStep = steps[i];
+        if (!bubbleStep && steps[i].bubble) bubbleStep = steps[i];
+      }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      if (bubbleStep) {
+        bubbleText.textContent = bubbleStep.bubble;
+        bubble.setAttribute("opacity", "1");
+      }
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect(); // 强制回流，让下一次移动恢复过渡动画
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) {
+      // 循环：终点再点一次，回到起点重播第一步
+      applyState(0);
+      playStep(0);
+      return;
+    }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+</script>
+</body>
+</html>
