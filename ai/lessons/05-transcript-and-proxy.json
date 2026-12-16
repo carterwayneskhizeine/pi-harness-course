@@ -1,0 +1,158 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 5,
+  "slug": "05-transcript-and-proxy",
+  "title": "墙上的工具清单",
+  "metaphor": "菜单贴墙上",
+  "question": "为什么工具声明要放进 transcript？SSE 流怎么满足同一个 StreamFn 契约？",
+  "summary": "declareToolChanges 对比 context.tools 与 transcript 中当前工具声明，把增量（toolsAdded/toolsRemoved）写进 system 消息，使 transcript 成为可重放的唯一真相。proxy.ts 的 streamProxy 用 fetch POST /api/stream 走 SSE，服务端不传 partial，客户端用 processProxyEvent + ToolCallArgumentsStream 重建统一 AssistantMessageEvent；非 2xx、abort、提前断流都编码成 error 事件，绝不让异常飞出。",
+  "key_mechanisms": [
+    "declareToolChanges（agent-loop.ts:342–372）：每个请求前对比 context.tools 与已提交 transcript 的工具声明",
+    "getToolStateChanges 产出 toolsAdded / toolsRemoved 增量；定义变了的工具算先撤后增，无变化则 unchanged",
+    "withToolChanges（:368）在第一条非 system 待处理消息前插入 system 消息；新会话由首条 system 消息声明初始工具",
+    "待处理 system 消息当草稿意图：按 NO_CHANGES 重算，再以已提交转录为基线覆盖（:351–365）",
+    "transcript 是唯一可重放的真相（getCurrentTools / getCurrentSystemMessage）",
+    "streamProxy（proxy.ts:108）：返回同一个 AssistantMessageEventStream，后台 fetch POST {proxyUrl}/api/stream（Bearer token），服务器按行推 SSE data: {...}",
+    "processProxyEvent（proxy.ts:261）与 ToolCallArgumentsStream 重建 partial：text/thinking delta 累加，toolcall_delta 增量拼参数；sawTerminalEvent 判定 done/error 终态",
+    "非 2xx JSON 错误、fetch 失败、abort（reader.cancel）、提前断流（没见到 done/error）全部编码成 error 事件（reason 为 error 或 aborted）并 stream.end()"
+  ],
+  "legend": [
+    {
+      "scene_label": "可执行清单",
+      "code_meaning": "context.tools"
+    },
+    {
+      "scene_label": "菜单墙",
+      "code_meaning": "transcript 的 system 消息"
+    },
+    {
+      "scene_label": "增量",
+      "code_meaning": "toolsAdded / toolsRemoved"
+    },
+    {
+      "scene_label": "主厨",
+      "code_meaning": "模型（只看账本）"
+    },
+    {
+      "scene_label": "电话线",
+      "code_meaning": "SSE（POST /api/stream）"
+    },
+    {
+      "scene_label": "远程厨房",
+      "code_meaning": "proxy 服务器"
+    },
+    {
+      "scene_label": "契约",
+      "code_meaning": "StreamFn（错误编码成事件）"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "每个请求前循环跑 declareToolChanges：把后厨「能执行的工具」（context.tools）和账本墙上「已经写过的菜单」比一比——模型只能看账本，所以可用工具必须写在账本里",
+      "log": {
+        "code": "declareToolChanges（agent-loop.ts:342）",
+        "gloss": "对比：可执行集合 vs 已提交转录的当前工具"
+      },
+      "board": [
+        {
+          "role": "system",
+          "text": "墙上菜单（初始）：读仓库"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "差值算成两份名单：toolsAdded / toolsRemoved（getToolStateChanges；定义变了的工具算先撤后增）。两边一模一样时什么都不写——unchanged 直接返回原消息",
+      "log": {
+        "code": "getToolStateChanges · toolsAdded / toolsRemoved",
+        "gloss": "只写增量，不重抄全菜单"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "有变化就在第一条非 system 的待处理消息前插一条 system 消息，只写增量。模型拿到的 transcript 里就有它能点的全部菜——新会话也一样：首条 system 消息声明初始工具清单",
+      "log": {
+        "code": "withToolChanges · system message（:368）",
+        "gloss": "首条 system 消息声明 toolsAdded；pi-ai normalizeContext / createInitialSystemMessage"
+      },
+      "board": [
+        {
+          "role": "system",
+          "text": "system（增量）：＋读仓库 · －计算器"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "若调用方已经塞了一条待处理 system 消息：把它当「草稿意图」，先按 NO_CHANGES 重算，再以已提交账本为基线对比，用新的差值覆盖它——重放账本后模型看到的恰好等于 context.tools",
+      "log": {
+        "code": "pending system → 以已提交转录 + NO_CHANGES 为基线（:351–365）",
+        "gloss": "重放总能得到恰好等于可执行集合的工具清单"
+      }
+    },
+    {
+      "step": 5,
+      "caption": "为什么要这样：transcript 是唯一能重放的真相——模型的决定只依赖账本内容（system 消息里的 toolsAdded/toolsRemoved）；会话日志、持久化、回放不用依赖任何隐藏的侧信道",
+      "log": {
+        "code": "重放：getCurrentTools / getCurrentSystemMessage",
+        "gloss": "system 消息既是模型的输入，也是可回放的记录"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "第二个边界案例：StreamFn 契约也能过网络。streamProxy 返回同一个 AssistantMessageEventStream，后台 fetch POST {proxyUrl}/api/stream（Bearer token），服务器按行推回 SSE（data: {...}）",
+      "log": {
+        "code": "streamProxy（proxy.ts:108）",
+        "gloss": "同一个 StreamFn 签名：model, context, options"
+      }
+    },
+    {
+      "step": 7,
+      "caption": "服务器省带宽不传 partial：客户端用 processProxyEvent 重建——text/thinking delta 累加，toolcall_delta 用 ToolCallArgumentsStream 增量拼参数；done/error 到达才算见到终态（sawTerminalEvent）",
+      "log": {
+        "code": "processProxyEvent · ToolCallArgumentsStream（proxy.ts:261、:180）",
+        "gloss": "一条条 SSE 事件，还原成和本地流一样的事件序列"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "契约照样成立：非 2xx 的 JSON 错误、fetch 失败、用户 abort（reader.cancel）、流提前结束（没见到 done/error → 「Connection closed by proxy server before the response completed」）——全部编码成 error 事件（reason 为 error 或 aborted）并 stream.end()，绝不让异常飞出",
+      "log": {
+        "code": "catch → stream.push({ type: \"error\" }) · stream.end()",
+        "gloss": "回到第 2 课：错误是消息，不是抛出去的异常"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "收尾：六份文件各司其职——机制（agent-loop）、契约（StreamFn/types）、状态（Agent）、远程传输（proxy）；自测：为什么工具声明进 transcript？→ 会话可重放、模型只读账本；proxy 怎么满足 StreamFn？→ 同一套事件序列 + 把失败编码成 error 事件",
+      "log": {
+        "code": "第 5 轮边界案例完成",
+        "gloss": "agent-loop.ts 无状态机制 / types.ts 契约 / agent.ts 外壳 / proxy.ts 传输"
+      }
+    }
+  ],
+  "self_test": "自测：为什么工具声明放进 transcript？→ 会话只靠账本就能重放，模型只看账本；SSE 流怎么满足 StreamFn 契约？→ 同一套事件序列，把失败也编码成 error 事件。",
+  "source_note": "本页对应真实源码：agent-loop.ts 的 declareToolChanges（342–372）· pi-ai 的 getToolStateChanges / getCurrentTools / toToolDeclaration（packages/ai/src/utils/transcript.ts）· proxy.ts 的 streamProxy（108）与 processProxyEvent（261）。对应测试：test/proxy.test.ts 的 preserves tool-call metadata received only on toolcall_end / processes terminal metadata when the event is not newline-terminated / emits an error instead of hanging when the stream ends without a terminal event / shows growing partial arguments without keeping the raw text on the block, in linear time。",
+  "source_code_refs": [
+    "agent-loop.ts",
+    "declareToolChanges",
+    "getToolStateChanges",
+    "getCurrentTools",
+    "toToolDeclaration",
+    "packages/ai/src/utils/transcript.ts",
+    "proxy.ts",
+    "streamProxy",
+    "processProxyEvent",
+    "test/proxy.test.ts"
+  ],
+  "source_files": [
+    "packages/agent/src/agent-loop.ts",
+    "packages/agent/src/proxy.ts",
+    "packages/ai/src/utils/transcript.ts",
+    "packages/ai/src/utils/streaming-json.ts"
+  ],
+  "html": "lessons/05-transcript-and-proxy/index.html",
+  "ai_json": "ai/lessons/05-transcript-and-proxy.json"
+}

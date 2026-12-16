@@ -1,0 +1,162 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 4,
+  "slug": "04-stateful-shell",
+  "title": "谁在管账本",
+  "metaphor": "大厅经理",
+  "question": "循环无状态，steering / follow-up 队列和 isStreaming 由谁在什么时刻改？",
+  "summary": "Agent 是有状态外壳：prompt/steer/followUp 调用先占 activeRun（互斥）、设 isStreaming=true，再把 context 快照和回调袋传给无状态 runLoop。steering 队列在每轮工具后取用、followUp 队列在收尾前取用；事件由 processEvents reducer 更新 _state 并 await 所有 listener。isStreaming 在 agent_end 的所有 listener 结算后由 finishRun 才变 false；循环自己崩了由 handleRunFailure 兜底。",
+  "key_mechanisms": [
+    "runWithLifecycle（agent.ts:523–546）：占 activeRun（互斥锁）、new AbortController、isStreaming = true、errorMessage 清零",
+    "createContextSnapshot（:474）对 messages/tools 做 slice 复制；createLoopConfig（:481）把队列以回调形式交给循环",
+    "steer() → steeringQueue.enqueue（:313）；getSteeringMessages（:512–518）在工具刚跑完时取用：插话打断，不必等整个 run",
+    "followUp() → followUpQueue.enqueue（:318）；getFollowUpMessages（:519）只在循环没活可干时取用：加单等收尾",
+    "QueueMode 决定取用方式：默认 one-at-a-time，也可 all；peekQueuedMessages 只预览不消费",
+    "processEvents（:581–628）先更新 _state 再按订阅顺序 await listener；message_end 时才 push 进账本（:591）",
+    "isStreaming 在 agent_end 的所有 listener settle 之后，由 finishRun（:566，finally 里调）才变回 false",
+    "handleRunFailure（:548–564）兜底补发 4 条广播；reset() 只清对话保留系统底稿；continue() 视末尾消息决定是否继续",
+    "循环无状态：账本、队列、刹车、营业牌都归 Agent 管"
+  ],
+  "legend": [
+    {
+      "scene_label": "你",
+      "code_meaning": "用户"
+    },
+    {
+      "scene_label": "经理台",
+      "code_meaning": "Agent"
+    },
+    {
+      "scene_label": "营业牌",
+      "code_meaning": "isStreaming"
+    },
+    {
+      "scene_label": "插话队",
+      "code_meaning": "steeringQueue"
+    },
+    {
+      "scene_label": "加单队",
+      "code_meaning": "followUpQueue"
+    },
+    {
+      "scene_label": "厨房",
+      "code_meaning": "runLoop（无状态）"
+    },
+    {
+      "scene_label": "真账本",
+      "code_meaning": "_state.messages"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "你调用 agent.prompt()：经理先亮起「营业中」牌（isStreaming = true）、建好急诊刹车（AbortController）、占住 activeRun 这唯一一把锁——再调 prompt() 会直接报错",
+      "log": {
+        "code": "runWithLifecycle（agent.ts:523–546）",
+        "gloss": "占 activeRun；isStreaming = true；errorMessage 清零"
+      },
+      "board": [
+        {
+          "role": "user",
+          "text": "帮我处理今天的点单"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "经理把账本复制一份（createContextSnapshot 对 messages/tools 各 slice）交给厨房的 runLoop，并附一袋回调：getSteeringMessages / getFollowUpMessages 就是 () => 队列.drain()——循环自己无状态，队列全在经理手里",
+      "log": {
+        "code": "createContextSnapshot（:474）· createLoopConfig（:481）",
+        "gloss": "快照 + 回调袋；循环不知道「队列」是什么"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "你中途调用 agent.steer()：经理只把话放进「插话队」，不打断厨房。取用模式由 QueueMode 决定：默认 one-at-a-time，也可 all；peekQueuedMessages 只预览不消费",
+      "log": {
+        "code": "steer() → steeringQueue.enqueue（:313）· QueueMode",
+        "gloss": "入队不改账本、不打断厨房"
+      }
+    },
+    {
+      "step": 4,
+      "caption": "这一轮工具刚跑完，厨房按约定来问有没有插话（getSteeringMessages → steeringQueue.drain）：话立刻钉进账本，进入下一轮请求——不用等整个 run 结束",
+      "log": {
+        "code": "getSteeringMessages（:512–518）",
+        "gloss": "循环只来取，队列的增减归经理"
+      },
+      "board": [
+        {
+          "role": "user",
+          "text": "插话：慢一点，先看库存"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "你追加「做完告诉我」用 agent.followUp()：话进另一支「加单队」。它只在厨房真的没活可干时才取（getFollowUpMessages）——插话是打断，加单是等收尾",
+      "log": {
+        "code": "followUp() → followUpQueue.enqueue（:318）",
+        "gloss": "两支队列分开，时机不同"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "厨房没料单、没插话，本来要收工——最后一问：有加单吗？（getFollowUpMessages）加单队出队、钉进账本，再开一轮请求",
+      "log": {
+        "code": "getFollowUpMessages（:519）",
+        "gloss": "继续还是收工，由经理的队列说了算"
+      },
+      "board": [
+        {
+          "role": "user",
+          "text": "加单：做完告诉我结果"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "厨房宣布收工（agent_end）：经理的 reducer（processEvents）先把 _state 更新，再按订阅顺序逐个 await 所有 listener——此刻「营业中」牌还亮着，因为听众的收尾还没讲完",
+      "log": {
+        "code": "processEvents（agent.ts:581–628）",
+        "gloss": "先改 _state，再 await listener(event, signal)；message_end 时才 push 进账本（:591）"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "等所有 agent_end listener 都讲完，runWithLifecycle 的 finally 才调 finishRun()：熄牌（isStreaming = false）、清掉 streamingMessage 和 pendingToolCalls、activeRun 兑现——此时 waitForIdle() 和 prompt() 才返回。自测：isStreaming 何时变 false？答：agent_end 听众全部 settle 之后",
+      "log": {
+        "code": "finally → finishRun（:543、:566）",
+        "gloss": "「打烊」不等于「空闲」：以 listener 结算为准"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "兜底：厨房流程自己崩了，经理 handleRunFailure 亲自补写 4 条广播（message_start → message_end → turn_end → agent_end），errorMessage 从 turn_end 的 assistant 消息记下；reset() 只清对话、保留系统底稿；continue() 在末尾是 assistant 时先看队列",
+      "log": {
+        "code": "handleRunFailure（:548–564）· reset · continue",
+        "gloss": "不管剧本怎么走，账本和营业牌始终归经理管"
+      }
+    }
+  ],
+  "self_test": "自测：isStreaming 什么时候才变回 false？——agent_end 的所有 listener settle 之后（finishRun）。队列、刹车、营业牌、真账本都归经理（Agent），循环只拿快照和回调干活。",
+  "source_note": "本页对应真实源码：agent.ts 的 PendingMessageQueue（151–182）、createLoopConfig（481–521）、runWithLifecycle（523–546）、handleRunFailure（548–564）、finishRun（566–572）、processEvents（581–628）。对应测试：test/agent.test.ts 的 should await async subscribers before prompt resolves / waitForIdle should wait for async subscribers / should support steering message queue / should support follow-up message queue / previews the next selected queued messages without consuming them。",
+  "source_code_refs": [
+    "agent.ts",
+    "PendingMessageQueue",
+    "createLoopConfig",
+    "runWithLifecycle",
+    "handleRunFailure",
+    "finishRun",
+    "processEvents",
+    "test/agent.test.ts"
+  ],
+  "source_files": [
+    "packages/agent/src/agent.ts",
+    "packages/agent/src/agent-loop.ts",
+    "packages/agent/src/types.ts"
+  ],
+  "html": "lessons/04-stateful-shell/index.html",
+  "ai_json": "ai/lessons/04-stateful-shell.json"
+}

@@ -1,0 +1,158 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 3,
+  "slug": "03-tool-pipeline",
+  "title": "一张领料单的关卡",
+  "metaphor": "领料要过安检",
+  "question": "一张工具调用（领料单）要经过哪些关卡，失败、被拦、取消的工具调用去哪了？",
+  "summary": "每个 toolCall 走四道关卡：prepareToolCall（工具存在 + 参数校验）→ beforeToolCall（可 block 并给理由）→ execute（可上报 tool_execution_update 进度）→ afterToolCall（逐栏覆写结果、可改 terminate）。任何结局都记成一条 toolResult，按 toolCall 原顺序统一入账；批量、terminate、length 截断作废、abort 和嵌套调用都有明确规则。",
+  "key_mechanisms": [
+    "工具管线：prepareToolCall → beforeToolCall → execute → afterToolCall（agent-loop.ts:518–913）",
+    "关卡一 prepareToolCall：工具不存在或参数不合规 → 直接记 error toolResult",
+    "关卡二 beforeToolCall：返回 block + reason 拦下调用，拦截单仍记 error 结果",
+    "关卡三 execute：execute(id, args, signal, onUpdate) 干活，通过 tool_execution_start/update 上报进度",
+    "关卡四 afterToolCall：逐栏覆盖 content / details / isError / terminate，无深合并（:862–913）",
+    "任何结局（成功 / 找不到 / 被拦 / 取消 / 失败）都有一条 toolResult，按 toolCall 原顺序入账",
+    "tool_execution_end 按完成顺序广播，toolResult 按原顺序入账（types.ts:40–46）",
+    "shouldTerminateToolBatch（:690）与 failToolCallsFromTruncatedMessage（:488–513）：terminate 需整批同意；stopReason=length 整批作废",
+    "runToolCall（:814）：嵌套工具调用也走同一条管线"
+  ],
+  "legend": [
+    {
+      "scene_label": "单子",
+      "code_meaning": "toolCall"
+    },
+    {
+      "scene_label": "查单",
+      "code_meaning": "存在性 + 参数校验"
+    },
+    {
+      "scene_label": "保安",
+      "code_meaning": "beforeToolCall"
+    },
+    {
+      "scene_label": "工人",
+      "code_meaning": "工具 execute"
+    },
+    {
+      "scene_label": "复核员",
+      "code_meaning": "afterToolCall"
+    },
+    {
+      "scene_label": "完工记录",
+      "code_meaning": "toolResult"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "主厨的回条这次带了 3 张领料单：读仓库、煮石头、拆承重墙——逐张过关卡（默认并行，除非有单张要求串行）",
+      "log": {
+        "code": "message_end（assistant · toolCall ×3）",
+        "gloss": "一叠单子进入管线（agent-loop.ts:518）"
+      },
+      "board": [
+        {
+          "role": "assistant",
+          "text": "我需要：读仓库 / 煮石头 / 拆承重墙（toolCall ×3）"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "关卡一·查单：工具存在吗？参数合规格吗？「煮石头」——仓库没这个工具，当场记 error，不再往下走",
+      "log": {
+        "code": "prepareToolCall：存在性 + validateToolArguments（:725–736）",
+        "gloss": "「煮石头」→ error「Tool 煮石头 not found」，先攒着"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "关卡二·安检（beforeToolCall）：保安有权拦任何一张单——「拆承重墙」被拦，理由「承重墙禁止拆」写进 error 结果；被拦不是消失，是另一种下落",
+      "log": {
+        "code": "beforeToolCall → block：true + reason（:754）",
+        "gloss": "拦截单记 error 带理由；「读仓库」放行"
+      }
+    },
+    {
+      "step": 4,
+      "caption": "关卡三·干活（execute）：工人开工，随时举手报告进度——大厅看到 tool_execution_update，墙上计时器走起",
+      "log": {
+        "code": "tool_execution_start + tool_execution_update × N",
+        "gloss": "execute（id, args, signal, onUpdate）"
+      }
+    },
+    {
+      "step": 5,
+      "caption": "干完了，耗时记进 durationMs（单调时钟）。关卡四·复核（afterToolCall）：逐栏审结果——内容、详情、错误标记、terminate 都可改，没改的栏原样保留",
+      "log": {
+        "code": "afterToolCall：逐栏覆盖，无深合并（:862–913）",
+        "gloss": "例：把啰嗦原文改写成一行摘要"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "记账：先广播完工（tool_execution_end，按完成顺序），再按单子原顺序钉 3 条 toolResult——成功的在前，两张退单跟后",
+      "log": {
+        "code": "tool_execution_end ×3 → toolResult ×3（:646–654）",
+        "gloss": "完成顺序和单子原顺序是两套顺序（types.ts:40–46）"
+      },
+      "board": [
+        {
+          "role": "toolResult",
+          "text": "读仓库：仓库清单（复核后摘要）——成功"
+        },
+        {
+          "role": "toolResult",
+          "text": "煮石头：错误——Tool 煮石头 not found"
+        },
+        {
+          "role": "toolResult",
+          "text": "拆承重墙：错误——承重墙禁止拆（安检拦截）"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "另一天的剧：干到一半你按了「停止」——工人立刻收工，单子记「作废」照样进账本。每张单子必有下落，没有一张会消失（#9986）",
+      "log": {
+        "code": "signal.aborted → error「Operation aborted」（:716）",
+        "gloss": "作废 / 被拦 / 成功，统一格式，统一入账"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "两条规定：① terminate——整叠每张都标「干完收工」才提前收工，有一张没标就继续；② 回条被截断（stopReason=\"length\"）时整叠作废——参数可能截断但碰巧能 parse，宁可全退让主厨重写",
+      "log": {
+        "code": "shouldTerminateToolBatch · failToolCallsFromTruncatedMessage",
+        "gloss": "批量规则：:690 与 :488–513"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "彩蛋：工具自己调别的工具（runToolCall）也要过同一道关卡——查单、安检、复核一样不缺，权限不会因为嵌套而被绕过",
+      "log": {
+        "code": "runToolCall（:814）",
+        "gloss": "同一条管线，嵌套调用同样生效"
+      }
+    }
+  ],
+  "self_test": "自测题：一张单子要过哪四道关卡？——查单、安检、干活、复核；任何结局（成功/退单/作废）都记成一条 toolResult，按单子原顺序统一入账。",
+  "source_note": "本页对应真实源码：管线入口 agent-loop.ts:518–533 · 逐张过卡 :708–779 · 执行计时 :824–860 · 复核合并 :862–913 · 批量规则 :690 与 :488–513 · 嵌套调用 :814",
+  "source_code_refs": [
+    "agent-loop.ts:518–533",
+    ":708–779",
+    ":824–860",
+    ":862–913",
+    ":690",
+    ":488–513",
+    ":814"
+  ],
+  "source_files": [
+    "packages/agent/src/agent-loop.ts",
+    "packages/agent/src/types.ts"
+  ],
+  "html": "lessons/03-tool-pipeline/index.html",
+  "ai_json": "ai/lessons/03-tool-pipeline.json"
+}

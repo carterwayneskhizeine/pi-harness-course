@@ -1,0 +1,198 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 8,
+  "slug": "08-compaction",
+  "title": "本子写满了怎么办",
+  "metaphor": "笔记太多折成一页摘要",
+  "question": "对话越聊越长、快把上下文窗口撑满时，harness 怎么决定压、压哪一段、压完丢什么保什么？",
+  "summary": "上下文压缩由 shouldCompact 判断（contextTokens > contextWindow − reserveTokens）；token 优先取 provider usage，否则字符数/4 保守估算。findCutPoint 从新往旧找合法切点（不切 toolResult，可标记 isSplitTurn），prepareCompaction 分出要摘要的消息与保留范围；compact 生成固定小节摘要（Goal / Constraints & Preferences / Progress / Key Decisions / Next Steps / Critical Context）并追加文件操作清单，写回一条 CompactionEntry；旧历史仍留在 JSONL 文件里，分叉路径另有 branch_summary。",
+  "key_mechanisms": [
+    "shouldCompact（core/compaction/compaction.ts:267）：contextTokens > contextWindow − settings.reserveTokens；默认 reserveTokens 16384、keepRecentTokens 20000（DEFAULT_COMPACTION_SETTINGS :126）",
+    "calculateContextTokens(:140) 优先 usage.totalTokens，否则 input+output+cacheRead+cacheWrite；getLastAssistantUsage(:166) 跳过 aborted/error/全零",
+    "estimateTokens(:298)：字符数 / 4 的保守估算，按角色计算文本、thinking、toolCall 参数、system sections/toolsAdded",
+    "触发原因 compaction_start reason：manual / threshold / overflow（agent-session.ts:224）",
+    "findCutPoint(:448) 从最新往回累加，够 keepRecentTokens 就停；只切 user/assistant 等合法消息，绝不切 toolResult；可切在轮次中间并标记 isSplitTurn + turnStartIndex",
+    "prepareCompaction(:861)：firstKeptEntryId、messagesToSummarize、turnPrefixMessages、tokensBefore、previousSummary、fileOps；末尾已是 compaction 则不再压",
+    "compact(:954) + generateSummary(:646) / generateSummaryWithUsage(:698) + SUMMARIZATION_PROMPT(:509) 生成固定小节的结构化摘要，并附加读写文件清单",
+    "CompactionEntry（session-manager.ts:91）：{ summary, firstKeptEntryId, tokensBefore, systemMessage?, usage? }，作为顶层 entry 追加",
+    "读回：buildContextEntries(:476) 只取最新摘要 + 从 firstKeptEntryId 保留的条目 + 之后条目；旧页仍在文件里可回放",
+    "分叉：generateBranchSummary（compaction/branch-summarization.ts:308）把被放弃分支压成 branch_summary entry"
+  ],
+  "legend": [
+    {
+      "scene_label": "账本",
+      "code_meaning": "SessionEntry 路径"
+    },
+    {
+      "scene_label": "量尺门",
+      "code_meaning": "shouldCompact · estimateTokens"
+    },
+    {
+      "scene_label": "剪刀",
+      "code_meaning": "findCutPoint · prepareCompaction"
+    },
+    {
+      "scene_label": "摘要台",
+      "code_meaning": "compact · generateSummary"
+    },
+    {
+      "scene_label": "写回",
+      "code_meaning": "CompactionEntry"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "什么时候算满：shouldCompact(contextTokens, contextWindow, settings) 只做一次比较——contextTokens > contextWindow − settings.reserveTokens 就压缩。默认 reserveTokens 16384、keepRecentTokens 20000",
+      "log": {
+        "code": "shouldCompact（compaction.ts:267）· DEFAULT_COMPACTION_SETTINGS（:126）",
+        "gloss": "默认 enabled: true；reserveTokens 是给回复留的余量，keepRecentTokens 是压缩后想保留的最近内容"
+      },
+      "board": [
+        {
+          "role": "settings",
+          "text": "settings = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 }"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "量长度的尺子有两把：calculateContextTokens(usage) 优先用 provider 报的 totalTokens，否则把 input/output/cacheRead/cacheWrite 相加；getLastAssistantUsage 会跳过 aborted、error 和全零的用量；没有可靠用量时，estimateTokens 用字符数除以 4 估算，故意偏保守（宁可高估）",
+      "log": {
+        "code": "calculateContextTokens（:140）· getLastAssistantUsage（:166）· estimateTokens（:298）",
+        "gloss": "estimateTokens 按消息角色分别数字符：文本、thinking、toolCall 参数、system sections/toolsAdded 都算"
+      },
+      "board": [
+        {
+          "role": "measure",
+          "text": "优先：usage.totalTokens；兜底：Σ(字符数 / 4)，偏保守"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "caption": "谁按的这个铃：agent-session 的 compaction_start 事件带 reason，只有三种——manual（用户手动）、threshold（越过阈值自动）、overflow（模型报上下文溢出后的补救）",
+      "log": {
+        "code": "compaction_start { reason: \"manual\" | \"threshold\" | \"overflow\" }",
+        "gloss": "见 agent-session.ts:224；手动、阈值、溢出三条路最终都走 compact()"
+      },
+      "board": [
+        {
+          "role": "trigger",
+          "text": "reason：manual / threshold / overflow"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "切哪一段：findCutPoint(entries, startIndex, endIndex, keepRecentTokens) 从最新往回累加估算大小，够 keepRecentTokens 就停下；切点只能落在 user、assistant 等会进上下文的消息上，绝不切在 toolResult 中间。也可能正好切在一轮对话中间，那就标记 isSplitTurn",
+      "log": {
+        "code": "findCutPoint（:448）· CutPointResult { firstKeptEntryIndex, turnStartIndex, isSplitTurn }",
+        "gloss": "toolResult 不是合法切点；切在 assistant 的工具调用上时，它的 toolResult 会随后一起保留"
+      },
+      "board": [
+        {
+          "role": "cut",
+          "text": "从最新往回累加，够 keepRecentTokens → 选最近的合法切点；toolResult 不切"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "prepareCompaction 把路径拆成要丢的和要留的：firstKeptEntryId、messagesToSummarize（将被摘要丢弃）、turnPrefixMessages（轮次被切开时前半轮）、tokensBefore、previousSummary（上一份摘要素材，便于迭代更新）。如果最后一条已经是 compaction，就不再压",
+      "log": {
+        "code": "prepareCompaction（:861）· CompactionPreparation",
+        "gloss": "previousSummary 让第二次压缩能接着上一份摘要更新，而不是从零再总结"
+      },
+      "board": [
+        {
+          "role": "cut",
+          "text": "准备结果：{ firstKeptEntryId, messagesToSummarize, turnPrefixMessages, tokensBefore, previousSummary? }"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "caption": "怎么摘要：SUMMARIZATION_PROMPT 要求模型输出固定结构的小节——Goal、Constraints & Preferences、Progress（Done / In Progress / Blocked）、Key Decisions、Next Steps、Critical Context。格式固定，下一轮模型才知道去哪找「目标、进度、决定」",
+      "log": {
+        "code": "SUMMARIZATION_PROMPT（:509）",
+        "gloss": "Goal / Constraints & Preferences / Progress / Key Decisions / Next Steps / Critical Context"
+      },
+      "board": [
+        {
+          "role": "summary",
+          "text": "固定小节：Goal · Constraints · Progress · Key Decisions · Next Steps · Critical Context"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "generateSummary / generateSummaryWithUsage 让模型读要丢的那堆消息并产出摘要，completeSummarization 负责收尾；最后把文件操作清单（读过哪些、改过哪些）附进摘要，免得压完之后模型忘了自己碰过哪些文件",
+      "log": {
+        "code": "generateSummary（:646）· generateSummaryWithUsage（:698）· completeSummarization（:620）",
+        "gloss": "摘要里追加读/改文件列表（formatFileOperations），tokensBefore 和 usage 一起记下来"
+      },
+      "board": [
+        {
+          "role": "summary",
+          "text": "摘要 += 文件操作清单（读过 / 改过的文件）"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "caption": "摘要写回账本时是一条独立的 CompactionEntry：type 为 compaction，带 summary、firstKeptEntryId、tokensBefore，可选 systemMessage（压缩边界处的完整提示词与工具状态）和 usage。它不是普通 message，方便以后一眼找到",
+      "log": {
+        "code": "CompactionEntry（session-manager.ts:91）",
+        "gloss": "appendMessage 不允许直接写压缩摘要消息；压缩用专用入口追加顶层 entry"
+      },
+      "board": [
+        {
+          "role": "entry",
+          "text": "CompactionEntry { type: \"compaction\", summary, firstKeptEntryId, tokensBefore, systemMessage?, usage? }"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "caption": "读回来：buildContextEntries 找到路径上最新的 compaction，上下文变成「这条摘要 + 从 firstKeptEntryId 起保留的条目 + 它之后的条目」，更早的页不再给模型，但仍留在 JSONL 文件里（可回放）。分叉时 branch-summarization 的 generateBranchSummary 会把被放弃的分支也压成一条 branch_summary。自测：压缩丢了什么、保了什么？→ 丢了旧消息原文，保了结构化摘要、文件操作、最近条目和完整文件历史",
+      "log": {
+        "code": "buildContextEntries（session-manager.ts:476）· generateBranchSummary（branch-summarization.ts:308）",
+        "gloss": "压缩后的上下文 = compaction 摘要消息 + 保留条目；旧条目仍在文件中可查"
+      },
+      "board": [
+        {
+          "role": "entry",
+          "text": "读上下文 = 最新 compaction 摘要 + firstKeptEntryId 起保留的条目 + 之后的条目"
+        }
+      ]
+    }
+  ],
+  "self_test": "自测：什么时候压？→ contextTokens 超过 contextWindow − reserveTokens；切哪？→ 从新往旧攒够 keepRecentTokens 的合法切点，绝不切 toolResult；丢了什么保了什么？→ 丢旧消息原文，保结构化摘要、文件操作、最近条目，完整文件历史仍在 JSONL 里。",
+  "source_note": "本页对应真实源码：packages/coding-agent/src/core/compaction/compaction.ts 的 DEFAULT_COMPACTION_SETTINGS（126）/ calculateContextTokens（140）/ getLastAssistantUsage（166）/ estimateTokens（298）/ shouldCompact（267）/ findCutPoint（448）/ SUMMARIZATION_PROMPT（509）/ generateSummary（646）/ prepareCompaction（861）/ compact（954）· branch-summarization.ts 的 generateBranchSummary（308）· session-manager.ts 的 CompactionEntry（91）。",
+  "source_code_refs": [
+    "packages/coding-agent/src/core/compaction/compaction.ts",
+    "DEFAULT_COMPACTION_SETTINGS",
+    "calculateContextTokens",
+    "getLastAssistantUsage",
+    "estimateTokens",
+    "shouldCompact",
+    "findCutPoint",
+    "SUMMARIZATION_PROMPT",
+    "generateSummary",
+    "prepareCompaction",
+    "compact",
+    "branch-summarization.ts",
+    "generateBranchSummary",
+    "session-manager.ts",
+    "CompactionEntry"
+  ],
+  "source_files": [
+    "packages/coding-agent/src/core/compaction/compaction.ts",
+    "packages/coding-agent/src/core/compaction/branch-summarization.ts",
+    "packages/coding-agent/src/core/session-manager.ts"
+  ],
+  "html": "lessons/08-compaction/index.html",
+  "ai_json": "ai/lessons/08-compaction.json"
+}

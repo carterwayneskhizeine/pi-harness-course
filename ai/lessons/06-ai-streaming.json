@@ -1,0 +1,194 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 6,
+  "slug": "06-ai-streaming",
+  "title": "后厨分口上菜",
+  "metaphor": "后厨分口",
+  "question": "模型吐回来的只是一串字节，怎么变成统一的流式事件和可用的半截工具参数？",
+  "summary": "ai 流式层分四步：SseDecoder 把任意切分的字节流切成 ServerSentEvent；各 provider 适配器把各家原始事件翻译成统一 AssistantMessageEvent 并推进 AssistantMessageEventStream；工具参数碎片由 ToolCallArgumentsStream / StreamingJsonParser 边收边还原可预览的 snapshot，完成时再完整解析；失败编码为 stopReason error/aborted，retryAssistantCall 按 isRetryableAssistantError 判断是否可重试。",
+  "key_mechanisms": [
+    "SseDecoder.push/end（packages/ai/src/utils/sse.ts:13）：处理 LF/CRLF/CR、空行分隔事件、data 多行拼接，只扫新文本",
+    "ServerSentEvent { event, data, raw }（sse.ts:2）",
+    "provider 适配器（如 api/anthropic-messages.ts）把各家原始事件翻译成统一 AssistantMessageEvent：text_delta、thinking_delta、toolcall_start/delta/end 等",
+    "AssistantMessageEventStream（utils/event-stream.ts:97）承载事件流，上层可立即消费部分消息",
+    "ToolCallArgumentsStream（utils/streaming-json.ts:452）与 StreamingJsonParser（:109）增量解析半截 JSON",
+    "StreamingJsonParser.append(:127) 只读每个碎片一次；snapshot(:146) 返回不可变预览值且不抛异常；ToolCallArgumentsStream.finish(:485) 完整解析并报 argumentsError",
+    "失败也回到消息：最终 AssistantMessage.stopReason = error / aborted，不抛异常",
+    "retryAssistantCall（utils/retry.ts:268）+ isRetryableAssistantError（:329）：临时故障指数退避（retryDelayMs，默认封顶 60s），aborted 和配额/账单类不重试"
+  ],
+  "legend": [
+    {
+      "scene_label": "切菜台",
+      "code_meaning": "SseDecoder"
+    },
+    {
+      "scene_label": "翻译台",
+      "code_meaning": "provider 适配器"
+    },
+    {
+      "scene_label": "拼图桌",
+      "code_meaning": "StreamingJsonParser"
+    },
+    {
+      "scene_label": "出菜口",
+      "code_meaning": "AssistantMessageEventStream"
+    },
+    {
+      "scene_label": "医务室",
+      "code_meaning": "retryAssistantCall"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "先看入口：模型提供商返回的是网络字节流。SseDecoder.push(bytes) 每次只扫新到的文本、拼出完整事件，end() 收尾；它只做一件事——把任意切开的字节流切成一条条 ServerSentEvent，从不关心模型是谁",
+      "log": {
+        "code": "SseDecoder.push / end（sse.ts:13）",
+        "gloss": "LF / CRLF / CR 都行；空行结束事件；data 多行用 \\n 拼起来"
+      },
+      "board": [
+        {
+          "role": "bytes",
+          "text": "chunk：data: {\"type\":\"content_block_delta\"…（半条）"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "事件成形：每条 ServerSentEvent 有 event 名、data 文本和 raw 原始行；data 是提供商自己的 JSON。下一站是各家适配器，它们才知道这条事件是什么意思",
+      "log": {
+        "code": "ServerSentEvent { event, data, raw }",
+        "gloss": "sse.ts:2：一条事件的三样东西"
+      },
+      "board": [
+        {
+          "role": "sse",
+          "text": "event = content_block_delta，data = 一行 JSON"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "caption": "翻译成统一事件：适配器把各家的原始事件翻译成同一套 AssistantMessageEvent，推进 AssistantMessageEventStream。不管哪家模型，出了这扇门都说同一种话",
+      "log": {
+        "code": "适配器 → AssistantMessageEventStream（event-stream.ts:97）",
+        "gloss": "text_delta、thinking_delta、toolcall_start / delta / end…"
+      },
+      "board": [
+        {
+          "role": "adapter",
+          "text": "原始事件 → toolcall_start / toolcall_delta / toolcall_end"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "文本边到边用：text_delta 直接累进消息文本，上层马上能看到回复在变长——这就是终端里流式输出的来源",
+      "log": {
+        "code": "text_delta → message_update",
+        "gloss": "部分消息随事件更新，不必等整条回复结束"
+      },
+      "board": [
+        {
+          "role": "text",
+          "text": "text_delta：\"我来读一下…\" → 消息文本立刻变长"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "工具参数是半截 JSON：模型不能一次给出完整 arguments，toolcall_delta 每次只送一小段。ToolCallArgumentsStream.append(delta) 把碎片交给 StreamingJsonParser.append(delta) 拼图",
+      "log": {
+        "code": "ToolCallArgumentsStream（streaming-json.ts:452）",
+        "gloss": "每个工具调用一个流；原始文本不写进内容块或 transcript"
+      },
+      "board": [
+        {
+          "role": "delta",
+          "text": "toolcall_delta：{\"path\":\"src/a"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "caption": "拼图规则：StreamingJsonParser 只读每个碎片一次；未闭合的字符串先显示已读到的字符，未闭合的对象先显示已有成员，永远不抛异常。snapshot() 返回此刻的值（再也不变），上层拿它做实时预览",
+      "log": {
+        "code": "StreamingJsonParser.append / snapshot（:109 / :146）",
+        "gloss": "线性时间与内存；没变化的 snapshot 返回旧值"
+      },
+      "board": [
+        {
+          "role": "snapshot",
+          "text": "snapshot() → { path: \"src/a\" }（先给个能用的值）"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "流结束时才较真：ToolCallArgumentsStream.finish() 对完整文本做一次 parseToolCallArguments，把格式错误报成 argumentsError；流式过程中只看 snapshot。分别服务「边收边看」和「最终可信」",
+      "log": {
+        "code": "ToolCallArgumentsStream.finish（:485）",
+        "gloss": "完成解析失败会带 argumentsError；半截时只给预览"
+      },
+      "board": [
+        {
+          "role": "finish",
+          "text": "finish() → parseToolCallArguments(完整文本)"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "caption": "失败也回到消息：连接断了、提供商报错、用户取消，最终都产出 stopReason 为 error 或 aborted 的 AssistantMessage——不抛异常，上层照第 2 课的契约处理",
+      "log": {
+        "code": "最终 AssistantMessage.stopReason = error / aborted",
+        "gloss": "流的事件序列总会走到终态；错误本身也是一条消息"
+      },
+      "board": [
+        {
+          "role": "error",
+          "text": "失败 → AssistantMessage { stopReason: \"error\" }（不是异常）"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "caption": "哪些错误值得重试：retryAssistantCall 看最终消息，isRetryableAssistantError 判断是否临时故障（限流、超时、连接断、5xx 等）；aborted 永不重试，配额/账单类也不重试；可重试就按 retryDelayMs 指数退避并封顶（默认 60s）。自测：SSE、适配器、StreamingJsonParser 各管什么？→ 切事件、翻译、拼半截参数",
+      "log": {
+        "code": "retryAssistantCall（:268）· isRetryableAssistantError（:329）",
+        "gloss": "成功或不可重试就原样返回；退避期间的 abort 也归一成 aborted 消息"
+      },
+      "board": [
+        {
+          "role": "retry",
+          "text": "临时故障 → 退避重试；aborted / 配额 → 原样返回"
+        }
+      ]
+    }
+  ],
+  "self_test": "自测：SSE 字节流怎么变成事件？→ SseDecoder 按空行切开并解析 event/data；各家差异谁管？→ 适配器翻译成统一 AssistantMessageEvent；半截工具参数怎么来？→ StreamingJsonParser 边收边拼；哪些错误值得重试？→ isRetryableAssistantError 判断临时故障，aborted 和配额类不重试。",
+  "source_note": "本页对应真实源码：packages/ai/src/utils/sse.ts 的 SseDecoder（13）· packages/ai/src/utils/streaming-json.ts 的 StreamingJsonParser（109）/ ToolCallArgumentsStream（452）· packages/ai/src/utils/event-stream.ts 的 AssistantMessageEventStream（97）· packages/ai/src/utils/retry.ts 的 retryAssistantCall（268）与 isRetryableAssistantError（329）· 适配器见 packages/ai/src/api/anthropic-messages.ts 等。",
+  "source_code_refs": [
+    "packages/ai/src/utils/sse.ts",
+    "SseDecoder",
+    "packages/ai/src/utils/streaming-json.ts",
+    "StreamingJsonParser",
+    "ToolCallArgumentsStream",
+    "packages/ai/src/utils/event-stream.ts",
+    "AssistantMessageEventStream",
+    "packages/ai/src/utils/retry.ts",
+    "retryAssistantCall",
+    "isRetryableAssistantError",
+    "packages/ai/src/api/anthropic-messages.ts"
+  ],
+  "source_files": [
+    "packages/ai/src/utils/sse.ts",
+    "packages/ai/src/utils/streaming-json.ts",
+    "packages/ai/src/utils/event-stream.ts",
+    "packages/ai/src/utils/retry.ts",
+    "packages/ai/src/api/anthropic-messages.ts"
+  ],
+  "html": "lessons/06-ai-streaming/index.html",
+  "ai_json": "ai/lessons/06-ai-streaming.json"
+}

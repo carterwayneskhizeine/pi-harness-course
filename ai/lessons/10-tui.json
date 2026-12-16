@@ -1,0 +1,198 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 10,
+  "slug": "10-tui",
+  "title": "屏幕只是事件的投影",
+  "metaphor": "后厨传菜屏",
+  "question": "模型在远处想事情，终端屏幕上为什么能流畅地长出文字、又不整屏闪烁？",
+  "summary": "InteractiveMode 监听 AgentSessionEvent，在 handleEvent 里按事件类型增删改组件并 requestRender。组件实现 Component.render(width) 返回字符串行，Container 复用没变的子树（同数组引用）。TUI 把多次更新合并成帧；TuiMainScreen 把新行与 previousLines 比较，找出 firstChanged / lastChanged，只重画变化行；宽度/高度变化才 fullRender(true)。图片行、overlay、硬件光标各有特殊处理。",
+  "key_mechanisms": [
+    "AgentSessionEvent（agent-session.ts:211）：message_start、message_update、tool_execution_start、queue_update、entry_appended、agent_settled 等",
+    "InteractiveMode.handleEvent（modes/interactive/interactive-mode.ts:3662）switch event.type 增删改组件，然后 ui.requestRender()",
+    "Component 接口（packages/tui/src/tui.ts:124）：render(width) → readonly string[]，可返回缓存数组；handleInput / handleMouse 处理输入，不接触终端",
+    "Container 记住每个孩子的行；子组件返回同一个数组 → 整棵子树按引用复用（tui.ts:449–457、:506）",
+    "TUI.requestRender(:1266) 置 contentChanged 并合并成帧；renderFrame(:1297) 调 doRender 并记录帧耗时",
+    "TuiMainScreen（tui-main-screen.ts:142）保存 previousLines(:144)；差分查找 firstChanged / lastChanged(:457) 比较新旧行",
+    "只写从 firstChanged 起的终端输出；宽度变化必须 fullRender(true)，高度变化通常也重排（Termux 软键盘例外）；clearOnShrink 等可要求整屏清空",
+    "特殊处理：expandChangedRangeForKittyImages(:313)、compositeOverlays(tui.ts:1652)、positionHardwareCursor",
+    "分工：agent loop 不知道 TUI，TUI 不知道模型；事件流是协议，组件树算字符行，差分渲染写终端字节"
+  ],
+  "legend": [
+    {
+      "scene_label": "事件源",
+      "code_meaning": "AgentSessionEvent"
+    },
+    {
+      "scene_label": "导演",
+      "code_meaning": "InteractiveMode.handleEvent"
+    },
+    {
+      "scene_label": "组件树",
+      "code_meaning": "Component.render(width)"
+    },
+    {
+      "scene_label": "帧",
+      "code_meaning": "previousLines / newLines"
+    },
+    {
+      "scene_label": "差分",
+      "code_meaning": "TuiMainScreen.doRender"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "事件源：AgentSession 持续广播 AgentSessionEvent——message_start、message_update、tool_execution_start、queue_update、entry_appended、agent_settled… 界面订阅这套事件，不伸手去翻 agent 的内部状态",
+      "log": {
+        "code": "AgentSessionEvent（agent-session.ts:211）",
+        "gloss": "界面是所有监听器之一；同一套事件还能喂给 JSON 输出或 RPC 客户端"
+      },
+      "board": [
+        {
+          "role": "event",
+          "text": "message_start · message_update · entry_appended · queue_update …"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "导演按事件改组件：InteractiveMode.handleEvent 用 switch 区分 event.type——消息开始就加聊天组件，工具事件更新状态提示，entry_appended 补条目，改完调用 ui.requestRender() 预约重画",
+      "log": {
+        "code": "InteractiveMode.handleEvent（interactive-mode.ts:3662）",
+        "gloss": "handleEvent 只增删改组件和状态；它不自己拼字符，也不自己写终端"
+      },
+      "board": [
+        {
+          "role": "director",
+          "text": "switch (event.type) → 增删改组件 → this.ui.requestRender()"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "caption": "组件只回答一个问题：给定宽度，你现在长成哪些行？Component 接口的 render(width) 返回字符串数组；组件可以缓存并返回同一个数组（调用方不许修改）。输入事件交给 handleInput / handleMouse，组件完全不接触终端",
+      "log": {
+        "code": "Component { render(width): readonly string[]; handleInput?; handleMouse? }（tui.ts:124）",
+        "gloss": "render 是纯的：同样的组件状态和宽度 → 同样的行"
+      },
+      "board": [
+        {
+          "role": "component",
+          "text": "Component.render(width) → readonly string[]；可复用缓存数组"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "整棵树怎么算：Container 依次让子组件渲染，并记住每个孩子上一帧的行。一个孩子如果返回同一个数组（引用没变），整棵子树按引用复用、不逐行比较、不重新分配；长对话里大多数容器每帧都没变",
+      "log": {
+        "code": "Container / renderChildLines（tui.ts:449–457、:506）",
+        "gloss": "没变的子树几乎零成本；返回新数组才需要逐行比较"
+      },
+      "board": [
+        {
+          "role": "component",
+          "text": "Container：子组件返回同一数组 → 按引用复用，不重新分配"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "先打标记，再合并成帧：requestRender() 把 contentChanged 置为 true，用 process.nextTick 排一次 scheduleRender（连续的更新会合并进同一帧）；renderFrame 调 doRender() 并记录这一帧的耗时",
+      "log": {
+        "code": "TUI.requestRender（tui.ts:1266）· renderFrame（:1297）",
+        "gloss": "一帧内的多次事件只触发一次渲染；用户输入可插队立即渲染"
+      },
+      "board": [
+        {
+          "role": "frame",
+          "text": "requestRender() → contentChanged = true → nextTick → scheduleRender() → doRender()"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "caption": "和上一帧比：TuiMainScreen 保存着上一帧的 previousLines。新的一帧渲染出 newLines 后，从第 0 行扫到两者较长者的末尾，逐个比 previousLines[i] 和 newLines[i]（同一字符串引用也算相等），找出 firstChanged 和 lastChanged",
+      "log": {
+        "code": "TuiMainScreen.previousLines（tui-main-screen.ts:144）· 差分查找（:457）",
+        "gloss": "老行和新行逐行比较；找不到不同就只更新硬件光标位置并保存本帧"
+      },
+      "board": [
+        {
+          "role": "frame",
+          "text": "上一帧 previousLines 与 newLines 逐行比较 → firstChanged / lastChanged"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "只重画变化的行：从 firstChanged 开始写终端转义序列，最常见的情况是只在末尾追加几行；如果一行都没变，连写终端都省了。但终端宽度变化会让所有行重新折行，所以必须 fullRender(true)；高度变化通常也要整屏重排（Termux 软键盘除外）",
+      "log": {
+        "code": "doRender：firstChanged → 局部重绘；widthChanged / heightChanged → fullRender(true)",
+        "gloss": "clearOnShrink 等设置也可以要求整屏清空；其余情况尽量只碰变化的行"
+      },
+      "board": [
+        {
+          "role": "diff",
+          "text": "只写 firstChanged…lastChanged 的终端字节；宽度/高度变化 → fullRender(true)"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "caption": "特殊内容：终端图片（Kitty 图协议）占多行，变化范围要往外扩到图片整块（expandChangedRangeForKittyImages）；浮层 overlay 先合成进内容行再参与差分；硬件光标位置单独算，和文字内容是不是变了无关",
+      "log": {
+        "code": "expandChangedRangeForKittyImages（:313）· compositeOverlays（tui.ts:1652）· positionHardwareCursor",
+        "gloss": "图片、浮层、光标是差分流里的三类特例，不能按普通文本行处理"
+      },
+      "board": [
+        {
+          "role": "special",
+          "text": "图片行扩范围 · overlay 先合成再比较 · 硬件光标单独定位"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "caption": "收尾：三个概念分清——agent loop 完全不知道 TUI 存在；TUI 也完全不知道模型存在。事件流是协议，组件树把状态算成字符画，差分渲染再把字符画变成终端字节。自测：终端为什么不闪？→ 只从 firstChanged 重画变化行；组件为什么不直接写终端？→ render 只产出行，才能比较和复用。",
+      "log": {
+        "code": "AgentSessionEvent → handleEvent → render(width) → previousLines diff → 终端",
+        "gloss": "事件是协议，组件是投影，差分渲染是最后一步搬运"
+      },
+      "board": [
+        {
+          "role": "diff",
+          "text": "事件（协议）→ 组件树（字符画）→ 差分渲染（只写变化行）"
+        }
+      ]
+    }
+  ],
+  "self_test": "自测：事件、组件、差分渲染各是什么角色？→ 事件是界面与核心之间的协议；组件把状态和宽度算成字符行；差分渲染比较上一帧，只把变化的行写成终端字节。",
+  "source_note": "本页对应真实源码：packages/coding-agent/src/core/agent-session.ts 的 AgentSessionEvent（211）· modes/interactive/interactive-mode.ts 的 handleEvent（3662）· packages/tui/src/tui.ts 的 Component（124）/ Container 与未变子树复用（449–457、506）/ requestRender（1266）/ renderFrame（1297）/ compositeOverlays（1652）· tui-main-screen.ts 的 TuiMainScreen（142）/ previousLines（144）/ 差分查找 firstChanged（457）/ expandChangedRangeForKittyImages（313）。",
+  "source_code_refs": [
+    "packages/coding-agent/src/core/agent-session.ts",
+    "AgentSessionEvent",
+    "modes/interactive/interactive-mode.ts",
+    "handleEvent",
+    "packages/tui/src/tui.ts",
+    "Component",
+    "Container",
+    "requestRender",
+    "renderFrame",
+    "compositeOverlays",
+    "tui-main-screen.ts",
+    "TuiMainScreen",
+    "previousLines",
+    "firstChanged",
+    "expandChangedRangeForKittyImages"
+  ],
+  "source_files": [
+    "packages/coding-agent/src/core/agent-session.ts",
+    "packages/coding-agent/src/modes/interactive/interactive-mode.ts",
+    "packages/tui/src/tui.ts",
+    "packages/tui/src/tui-main-screen.ts"
+  ],
+  "html": "lessons/10-tui/index.html",
+  "ai_json": "ai/lessons/10-tui.json"
+}

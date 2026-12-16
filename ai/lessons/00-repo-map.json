@@ -1,0 +1,132 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 0,
+  "slug": "00-repo-map",
+  "title": "十五万行先看哪",
+  "metaphor": "商场导览图",
+  "question": "pi 一共有 15.6 万行有效代码，哪些是 Agent 核心，哪些其实可以先跳过？",
+  "summary": "pi 全仓约 15.6 万行有效代码，真正需要先学的核心是 packages/agent（1,493 行）。按 agent → ai → coding-agent 的会话与 SDK 部分阅读，先跳过 durable、chord 等基础设施；本课件据此排成 0–10 课。",
+  "key_mechanisms": [
+    "有效代码行分布：agent 1,493 / ai 18,629 / coding-agent 53,969 / durable 20,331 / chord 33,758 / tui 13,792 / 其他 14,094，合计 156,066",
+    "建议阅读路线：先 agent（1,493 行），再 ai（模型接入层），最后 coding-agent 的会话与 SDK 部分",
+    "不必一开始通读全仓；核心机制与设计取舍不代表整套 fork 只有几千行",
+    "课件路线：第 0 课地图；第 1–5 课 agent；第 6 课 ai；第 7–9 课 coding-agent；第 10 课可选 tui"
+  ],
+  "legend": [
+    {
+      "scene_label": "核心",
+      "code_meaning": "agent（1,493 行）"
+    },
+    {
+      "scene_label": "模型接入",
+      "code_meaning": "ai（18,629 行）"
+    },
+    {
+      "scene_label": "产品层",
+      "code_meaning": "coding-agent（53,969 行）"
+    },
+    {
+      "scene_label": "基础设施",
+      "code_meaning": "durable · chord"
+    },
+    {
+      "scene_label": "界面",
+      "code_meaning": "tui（13,792 行）"
+    },
+    {
+      "scene_label": "路线",
+      "code_meaning": "agent → ai → coding-agent"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "先看导览图：15.6 万行有效代码（不含注释、测试、文档、生成代码），分在七个模块里。我们不是要全逛完，而是先找到 harness 核心在哪",
+      "log": {
+        "code": "有效代码行合计 156,066",
+        "gloss": "七个模块，约 15.6 万行；先找核心，不按代码量平均用力"
+      }
+    },
+    {
+      "step": 2,
+      "caption": "最小的店：Agent 核心 agent 只有 1,493 行。真正的循环机制都在这里——agent-loop.ts 和 agent.ts。第 1–5 课已经把这家店逛完了",
+      "log": {
+        "code": "agent · 1,493 行",
+        "gloss": "agent-loop.ts · agent.ts · types.ts · proxy.ts"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "隔壁的翻译店：模型接入层 ai 约 1.86 万行。各家 provider 怎么流式传话、半截工具参数怎么拼、哪些错误值得重试，都在这里——第 6 课会进去看",
+      "log": {
+        "code": "ai · 18,629 行",
+        "gloss": "统一 LLM API · providers · SSE · 流式工具参数 · 重试"
+      }
+    },
+    {
+      "step": 4,
+      "caption": "最大的一栋：编程 CLI／SDK coding-agent 约 5.4 万行。它把 agent 和 ai 组装成真正的产品：会话、工具、上下文压缩、扩展、各种交互模式。我们只读会话与 SDK 的核心部分",
+      "log": {
+        "code": "coding-agent · 53,969 行",
+        "gloss": "AgentSession · tools · compaction · session-manager · SDK"
+      }
+    },
+    {
+      "step": 5,
+      "caption": "另外两栋是度假村：durable（约 2 万行，持久化运行时）和 chord（约 3.4 万行，插件／状态／通信底层）。它们服务应用基础设施，不是理解 Agent 循环的必经之路，先跳过",
+      "log": {
+        "code": "durable 20,331 · chord 33,758",
+        "gloss": "持久化对话／任务／文档运行时 · 对象运行时与插件"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "传菜屏这栋：终端界面 tui 约 1.38 万行。它只做一件事——把事件投影成终端文字，并按差分重绘。等学完事件流再来看它，会特别顺（第 10 课可选）",
+      "log": {
+        "code": "tui · 13,792 行",
+        "gloss": "Component.render · TuiMainScreen · 差分重绘"
+      }
+    },
+    {
+      "step": 7,
+      "caption": "剩下的仓库和仓库之间：MCP、Schema、环境、遥测等约 1.4 万行。需要哪块再单独查，不用先读",
+      "log": {
+        "code": "env · mcp · schema · telemetry · codemode…",
+        "gloss": "MCP、Schema、环境、遥测等合计 14,094 行"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "起点数据给出的建议路线：agent → ai → coding-agent 的会话与 SDK 部分。先研究核心、通过 SDK 二次开发比较可控；整套 fork 后长期维护，就是十几万行级别的工程",
+      "log": {
+        "code": "推荐路线：agent → ai → coding-agent",
+        "gloss": "先核心，再边界，最后会话与产品层"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "本套课件就按这条路线排：第 1–5 课在 agent；第 6 课进 ai；第 7–9 课进 coding-agent 的会话、压缩和工具；第 10 课可选看 tui。自测：为什么只看代码量会迷路？→ 核心只有 1,493 行，真正的复杂度在边界和产品层",
+      "log": {
+        "code": "课件路线：0 地图 → 1–5 agent → 6 ai → 7–9 会话 → 10 tui",
+        "gloss": "详细计划见 README 后续课程与 WhiteNote 续课计划帖"
+      }
+    }
+  ],
+  "self_test": "自测：为什么只看代码量会迷路？→ 核心只有 1,493 行，真正要学的机制很少；复杂度多在边界和产品层，按路线读就不必通读 15.6 万行。",
+  "source_note": "本页数据来自 WhiteNote 统计帖 share/cmw5g2uit0030bbkmb1otq8se（main@d448c51 的有效代码行）；模块职责对照各包 packages/*/package.json 的 description。本课不引用具体行号，只画阅读路线：先 agent，再 ai，最后 coding-agent 的会话与 SDK 部分，不必一开始通读全仓。",
+  "source_code_refs": [
+    "share/cmw5g2uit0030bbkmb1otq8se",
+    "main@d448c51",
+    "packages/*/package.json",
+    "agent",
+    "ai",
+    "coding-agent"
+  ],
+  "source_files": [
+    "packages/*/package.json",
+    "WhiteNote share/cmw5g2uit0030bbkmb1otq8se"
+  ],
+  "html": "lessons/00-repo-map/index.html",
+  "ai_json": "ai/lessons/00-repo-map.json"
+}

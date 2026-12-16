@@ -1,0 +1,334 @@
+{
+  "schema": "pi-harness-course-index/v1",
+  "course": "pi harness 课件",
+  "subject": "pi (packages/agent → ai → coding-agent → tui) 的 Agent Harness 机制，用生活比喻配真实代码名和行号讲解",
+  "language": "zh-CN",
+  "audience": "AI assistants that need a fast, accurate overview of the concepts before reading the source or the HTML lessons",
+  "course_repo": "https://github.com/carterwayneskhizeine/pi-harness-course",
+  "pi_source_root": "/root/Code/pi",
+  "generated_from": "lessons/*/index.html",
+  "how_to_use": [
+    "Read this file first: it contains each lesson's question, summary, key_mechanisms, and self_test.",
+    "Open ai/lessons/<slug>.json when you need the full 9-step walkthrough captions, metaphor legend, board items, and source notes.",
+    "Source references in key_mechanisms and steps use real file paths and line numbers from the pi repository; line numbers refer to the checkout at generation time.",
+    "The HTML lessons are 9-step animated pages; the JSON step order matches the page's 下一步 order."
+  ],
+  "lesson_count": 11,
+  "reading_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "lessons": [
+    {
+      "lesson": 0,
+      "slug": "00-repo-map",
+      "title": "十五万行先看哪",
+      "metaphor": "商场导览图",
+      "question": "pi 一共有 15.6 万行有效代码，哪些是 Agent 核心，哪些其实可以先跳过？",
+      "summary": "pi 全仓约 15.6 万行有效代码，真正需要先学的核心是 packages/agent（1,493 行）。按 agent → ai → coding-agent 的会话与 SDK 部分阅读，先跳过 durable、chord 等基础设施；本课件据此排成 0–10 课。",
+      "key_mechanisms": [
+        "有效代码行分布：agent 1,493 / ai 18,629 / coding-agent 53,969 / durable 20,331 / chord 33,758 / tui 13,792 / 其他 14,094，合计 156,066",
+        "建议阅读路线：先 agent（1,493 行），再 ai（模型接入层），最后 coding-agent 的会话与 SDK 部分",
+        "不必一开始通读全仓；核心机制与设计取舍不代表整套 fork 只有几千行",
+        "课件路线：第 0 课地图；第 1–5 课 agent；第 6 课 ai；第 7–9 课 coding-agent；第 10 课可选 tui"
+      ],
+      "step_count": 9,
+      "self_test": "自测：为什么只看代码量会迷路？→ 核心只有 1,493 行，真正要学的机制很少；复杂度多在边界和产品层，按路线读就不必通读 15.6 万行。",
+      "source_files": [
+        "packages/*/package.json",
+        "WhiteNote share/cmw5g2uit0030bbkmb1otq8se"
+      ],
+      "html": "lessons/00-repo-map/index.html",
+      "ai_json": "ai/lessons/00-repo-map.json"
+    },
+    {
+      "lesson": 1,
+      "slug": "01-event-lifecycle",
+      "title": "一次点单的旅行",
+      "metaphor": "餐厅点单",
+      "question": "pi 的 Agent 循环是怎么干活的——一条 prompt 从 agent_start 到 agent_end 的完整生命周期是什么？",
+      "summary": "一次 agent.prompt() 对应一个 run：agent_start → turn_start → system/user 消息入账 → assistant 流式输出（message_update）→ 若 stopReason=toolUse 则执行工具并记录 toolResult → 再开一轮 turn → 最终 assistant 回答 → turn_end → agent_end。事件顺序固定，UI 只按同一套剧本演出。",
+      "key_mechanisms": [
+        "事件生命周期：agent_start → turn_start → message_start/update/end → tool_execution_start/update/end → turn_end → agent_end",
+        "assistant 的 stopReason = toolUse 时触发工具执行；工具结果以 toolResult 入账，进入下一轮 turn",
+        "tool_execution_start/update/end 先广播，toolResult 再钉进 transcript",
+        "prompt() 等 agent_end 之后才返回；收尾前还会检查 steering / follow-up 队列",
+        "循环状态主要在 transcript 和事件流里，UI 不需要额外状态"
+      ],
+      "step_count": 9,
+      "self_test": "菜上桌，账本完整。这就是一次 prompt 在 pi 里的完整一生（共 9 步）。",
+      "source_files": [
+        "packages/agent/src/agent-loop.ts",
+        "packages/agent/src/agent.ts",
+        "packages/agent/src/types.ts"
+      ],
+      "html": "lessons/01-event-lifecycle/index.html",
+      "ai_json": "ai/lessons/01-event-lifecycle.json"
+    },
+    {
+      "lesson": 2,
+      "slug": "02-error-as-message",
+      "title": "主厨从不吼人",
+      "metaphor": "主厨从不吼人",
+      "question": "pi 怎么处理出错——为什么错误被编码成消息而不是抛异常？",
+      "summary": "StreamFn 契约规定模型通道不 throw：网络/模型失败会变成一条 stopReason 为 error、带 errorMessage 的 assistant 消息，并照常广播 message_end / turn_end / agent_end。若循环自身崩溃，handleRunFailure 补发完整的事件序列；用户取消编码为 aborted。错误留在账本里，后续请求可以自愈。",
+      "key_mechanisms": [
+        "StreamFn 契约（types.ts:27–37）：绝不抛异常；失败产出 stopReason = error 的 AssistantMessage，原因写进 errorMessage",
+        "agent-loop.ts:254–265：读到 error 后不再开下一轮、不碰工具，直接收尾",
+        "错误同样走完 message_end → turn_end → agent_end；UI 只需会演一套剧本",
+        "异常方案的死局：抛异常会停在 message_update，message_end / turn_end / agent_end 全都不来",
+        "agent.ts:548 handleRunFailure 兜底补发 4 条广播，保证事件序列完整",
+        "aborted 与 error 是同一管线的两种原因；错误留在 transcript 中，下一次请求可见"
+      ],
+      "step_count": 9,
+      "self_test": "自测题：事故发生在「正在写」的半路上，账本最后留下什么？——一张写着原因的回条（stopReason:\"error\"）。异常从来不会出现在这本账本里。",
+      "source_files": [
+        "packages/agent/src/types.ts",
+        "packages/agent/src/agent-loop.ts",
+        "packages/agent/src/agent.ts"
+      ],
+      "html": "lessons/02-error-as-message/index.html",
+      "ai_json": "ai/lessons/02-error-as-message.json"
+    },
+    {
+      "lesson": 3,
+      "slug": "03-tool-pipeline",
+      "title": "一张领料单的关卡",
+      "metaphor": "领料要过安检",
+      "question": "一张工具调用（领料单）要经过哪些关卡，失败、被拦、取消的工具调用去哪了？",
+      "summary": "每个 toolCall 走四道关卡：prepareToolCall（工具存在 + 参数校验）→ beforeToolCall（可 block 并给理由）→ execute（可上报 tool_execution_update 进度）→ afterToolCall（逐栏覆写结果、可改 terminate）。任何结局都记成一条 toolResult，按 toolCall 原顺序统一入账；批量、terminate、length 截断作废、abort 和嵌套调用都有明确规则。",
+      "key_mechanisms": [
+        "工具管线：prepareToolCall → beforeToolCall → execute → afterToolCall（agent-loop.ts:518–913）",
+        "关卡一 prepareToolCall：工具不存在或参数不合规 → 直接记 error toolResult",
+        "关卡二 beforeToolCall：返回 block + reason 拦下调用，拦截单仍记 error 结果",
+        "关卡三 execute：execute(id, args, signal, onUpdate) 干活，通过 tool_execution_start/update 上报进度",
+        "关卡四 afterToolCall：逐栏覆盖 content / details / isError / terminate，无深合并（:862–913）",
+        "任何结局（成功 / 找不到 / 被拦 / 取消 / 失败）都有一条 toolResult，按 toolCall 原顺序入账",
+        "tool_execution_end 按完成顺序广播，toolResult 按原顺序入账（types.ts:40–46）",
+        "shouldTerminateToolBatch（:690）与 failToolCallsFromTruncatedMessage（:488–513）：terminate 需整批同意；stopReason=length 整批作废",
+        "runToolCall（:814）：嵌套工具调用也走同一条管线"
+      ],
+      "step_count": 9,
+      "self_test": "自测题：一张单子要过哪四道关卡？——查单、安检、干活、复核；任何结局（成功/退单/作废）都记成一条 toolResult，按单子原顺序统一入账。",
+      "source_files": [
+        "packages/agent/src/agent-loop.ts",
+        "packages/agent/src/types.ts"
+      ],
+      "html": "lessons/03-tool-pipeline/index.html",
+      "ai_json": "ai/lessons/03-tool-pipeline.json"
+    },
+    {
+      "lesson": 4,
+      "slug": "04-stateful-shell",
+      "title": "谁在管账本",
+      "metaphor": "大厅经理",
+      "question": "循环无状态，steering / follow-up 队列和 isStreaming 由谁在什么时刻改？",
+      "summary": "Agent 是有状态外壳：prompt/steer/followUp 调用先占 activeRun（互斥）、设 isStreaming=true，再把 context 快照和回调袋传给无状态 runLoop。steering 队列在每轮工具后取用、followUp 队列在收尾前取用；事件由 processEvents reducer 更新 _state 并 await 所有 listener。isStreaming 在 agent_end 的所有 listener 结算后由 finishRun 才变 false；循环自己崩了由 handleRunFailure 兜底。",
+      "key_mechanisms": [
+        "runWithLifecycle（agent.ts:523–546）：占 activeRun（互斥锁）、new AbortController、isStreaming = true、errorMessage 清零",
+        "createContextSnapshot（:474）对 messages/tools 做 slice 复制；createLoopConfig（:481）把队列以回调形式交给循环",
+        "steer() → steeringQueue.enqueue（:313）；getSteeringMessages（:512–518）在工具刚跑完时取用：插话打断，不必等整个 run",
+        "followUp() → followUpQueue.enqueue（:318）；getFollowUpMessages（:519）只在循环没活可干时取用：加单等收尾",
+        "QueueMode 决定取用方式：默认 one-at-a-time，也可 all；peekQueuedMessages 只预览不消费",
+        "processEvents（:581–628）先更新 _state 再按订阅顺序 await listener；message_end 时才 push 进账本（:591）",
+        "isStreaming 在 agent_end 的所有 listener settle 之后，由 finishRun（:566，finally 里调）才变回 false",
+        "handleRunFailure（:548–564）兜底补发 4 条广播；reset() 只清对话保留系统底稿；continue() 视末尾消息决定是否继续",
+        "循环无状态：账本、队列、刹车、营业牌都归 Agent 管"
+      ],
+      "step_count": 9,
+      "self_test": "自测：isStreaming 什么时候才变回 false？——agent_end 的所有 listener settle 之后（finishRun）。队列、刹车、营业牌、真账本都归经理（Agent），循环只拿快照和回调干活。",
+      "source_files": [
+        "packages/agent/src/agent.ts",
+        "packages/agent/src/agent-loop.ts",
+        "packages/agent/src/types.ts"
+      ],
+      "html": "lessons/04-stateful-shell/index.html",
+      "ai_json": "ai/lessons/04-stateful-shell.json"
+    },
+    {
+      "lesson": 5,
+      "slug": "05-transcript-and-proxy",
+      "title": "墙上的工具清单",
+      "metaphor": "菜单贴墙上",
+      "question": "为什么工具声明要放进 transcript？SSE 流怎么满足同一个 StreamFn 契约？",
+      "summary": "declareToolChanges 对比 context.tools 与 transcript 中当前工具声明，把增量（toolsAdded/toolsRemoved）写进 system 消息，使 transcript 成为可重放的唯一真相。proxy.ts 的 streamProxy 用 fetch POST /api/stream 走 SSE，服务端不传 partial，客户端用 processProxyEvent + ToolCallArgumentsStream 重建统一 AssistantMessageEvent；非 2xx、abort、提前断流都编码成 error 事件，绝不让异常飞出。",
+      "key_mechanisms": [
+        "declareToolChanges（agent-loop.ts:342–372）：每个请求前对比 context.tools 与已提交 transcript 的工具声明",
+        "getToolStateChanges 产出 toolsAdded / toolsRemoved 增量；定义变了的工具算先撤后增，无变化则 unchanged",
+        "withToolChanges（:368）在第一条非 system 待处理消息前插入 system 消息；新会话由首条 system 消息声明初始工具",
+        "待处理 system 消息当草稿意图：按 NO_CHANGES 重算，再以已提交转录为基线覆盖（:351–365）",
+        "transcript 是唯一可重放的真相（getCurrentTools / getCurrentSystemMessage）",
+        "streamProxy（proxy.ts:108）：返回同一个 AssistantMessageEventStream，后台 fetch POST {proxyUrl}/api/stream（Bearer token），服务器按行推 SSE data: {...}",
+        "processProxyEvent（proxy.ts:261）与 ToolCallArgumentsStream 重建 partial：text/thinking delta 累加，toolcall_delta 增量拼参数；sawTerminalEvent 判定 done/error 终态",
+        "非 2xx JSON 错误、fetch 失败、abort（reader.cancel）、提前断流（没见到 done/error）全部编码成 error 事件（reason 为 error 或 aborted）并 stream.end()"
+      ],
+      "step_count": 9,
+      "self_test": "自测：为什么工具声明放进 transcript？→ 会话只靠账本就能重放，模型只看账本；SSE 流怎么满足 StreamFn 契约？→ 同一套事件序列，把失败也编码成 error 事件。",
+      "source_files": [
+        "packages/agent/src/agent-loop.ts",
+        "packages/agent/src/proxy.ts",
+        "packages/ai/src/utils/transcript.ts",
+        "packages/ai/src/utils/streaming-json.ts"
+      ],
+      "html": "lessons/05-transcript-and-proxy/index.html",
+      "ai_json": "ai/lessons/05-transcript-and-proxy.json"
+    },
+    {
+      "lesson": 6,
+      "slug": "06-ai-streaming",
+      "title": "后厨分口上菜",
+      "metaphor": "后厨分口",
+      "question": "模型吐回来的只是一串字节，怎么变成统一的流式事件和可用的半截工具参数？",
+      "summary": "ai 流式层分四步：SseDecoder 把任意切分的字节流切成 ServerSentEvent；各 provider 适配器把各家原始事件翻译成统一 AssistantMessageEvent 并推进 AssistantMessageEventStream；工具参数碎片由 ToolCallArgumentsStream / StreamingJsonParser 边收边还原可预览的 snapshot，完成时再完整解析；失败编码为 stopReason error/aborted，retryAssistantCall 按 isRetryableAssistantError 判断是否可重试。",
+      "key_mechanisms": [
+        "SseDecoder.push/end（packages/ai/src/utils/sse.ts:13）：处理 LF/CRLF/CR、空行分隔事件、data 多行拼接，只扫新文本",
+        "ServerSentEvent { event, data, raw }（sse.ts:2）",
+        "provider 适配器（如 api/anthropic-messages.ts）把各家原始事件翻译成统一 AssistantMessageEvent：text_delta、thinking_delta、toolcall_start/delta/end 等",
+        "AssistantMessageEventStream（utils/event-stream.ts:97）承载事件流，上层可立即消费部分消息",
+        "ToolCallArgumentsStream（utils/streaming-json.ts:452）与 StreamingJsonParser（:109）增量解析半截 JSON",
+        "StreamingJsonParser.append(:127) 只读每个碎片一次；snapshot(:146) 返回不可变预览值且不抛异常；ToolCallArgumentsStream.finish(:485) 完整解析并报 argumentsError",
+        "失败也回到消息：最终 AssistantMessage.stopReason = error / aborted，不抛异常",
+        "retryAssistantCall（utils/retry.ts:268）+ isRetryableAssistantError（:329）：临时故障指数退避（retryDelayMs，默认封顶 60s），aborted 和配额/账单类不重试"
+      ],
+      "step_count": 9,
+      "self_test": "自测：SSE 字节流怎么变成事件？→ SseDecoder 按空行切开并解析 event/data；各家差异谁管？→ 适配器翻译成统一 AssistantMessageEvent；半截工具参数怎么来？→ StreamingJsonParser 边收边拼；哪些错误值得重试？→ isRetryableAssistantError 判断临时故障，aborted 和配额类不重试。",
+      "source_files": [
+        "packages/ai/src/utils/sse.ts",
+        "packages/ai/src/utils/streaming-json.ts",
+        "packages/ai/src/utils/event-stream.ts",
+        "packages/ai/src/utils/retry.ts",
+        "packages/ai/src/api/anthropic-messages.ts"
+      ],
+      "html": "lessons/06-ai-streaming/index.html",
+      "ai_json": "ai/lessons/06-ai-streaming.json"
+    },
+    {
+      "lesson": 7,
+      "slug": "07-session-persistence",
+      "title": "一本能倒带的流水账",
+      "metaphor": "记账本",
+      "question": "对话历史存成什么，才能随时恢复、回到任意一步、再长出新的分支？",
+      "summary": "SessionManager 用追加式 JSONL 文件保存会话：首行 SessionHeader，每行一条 SessionEntry（带 id/parentId/timestamp），形成树；leafId 指向当前位置，追加把新条目接到 leaf 下，branch 只移动 leafId。open 时逐行解析并重建 byId/leafId，旧版本迁移到 CURRENT_SESSION_VERSION=3；buildContextEntries 按最新 compaction 裁剪上下文，但旧页仍留在文件里。",
+      "key_mechanisms": [
+        "SessionManager.create/open（packages/coding-agent/src/core/session-manager.ts:1805/1816）管理会话文件",
+        "SessionEntry 联合类型（:183）：message、model_change、thinking_level_change、usage、compaction、branch_summary、context_edit、custom、custom_message、label、session_info",
+        "appendMessage(:1247) 生成 SessionMessageEntry { type, id, parentId, timestamp, message }；parentId 等于当前 leafId",
+        "_appendEntry(:1222) 更新内存后 _persist(:1203)：首次写创建文件并写头部，此后 appendFileSync 一行；写失败回滚内存并恢复 leafId",
+        "文件格式 JSONL：SessionHeader（:43）首行，version 为 CURRENT_SESSION_VERSION = 3；之后每行一条 entry",
+        "树结构：id + parentId，leafId 当前位置；buildSessionPath(:390) 从 leaf 沿 parentId 到根再反转",
+        "branch(:1629) 仅移动 leafId，不改历史；resetLeaf(:1641)；createBranchedSession(:1682) 导出单条路径成新文件",
+        "恢复：loadEntriesFromFile(:630) 逐行解析，_buildIndex(:1125) 重建 byId 与 leafId，migrateSessionEntries(:350) 迁移旧版本",
+        "buildContextEntries(:476) 取路径上最新 compaction：摘要 + 从 firstKeptEntryId 起保留的条目 + 之后条目；sessionEntryToContextMessages(:439) 负责投影"
+      ],
+      "step_count": 9,
+      "self_test": "自测：为什么会话存成追加式 JSONL + id/parentId 树？→ 历史永不改写，所以能任意恢复；当前位置只是一个 leafId 指针，所以能倒带和分支；路径每次沿 parentId 走一遍就能重算。",
+      "source_files": [
+        "packages/coding-agent/src/core/session-manager.ts"
+      ],
+      "html": "lessons/07-session-persistence/index.html",
+      "ai_json": "ai/lessons/07-session-persistence.json"
+    },
+    {
+      "lesson": 8,
+      "slug": "08-compaction",
+      "title": "本子写满了怎么办",
+      "metaphor": "笔记太多折成一页摘要",
+      "question": "对话越聊越长、快把上下文窗口撑满时，harness 怎么决定压、压哪一段、压完丢什么保什么？",
+      "summary": "上下文压缩由 shouldCompact 判断（contextTokens > contextWindow − reserveTokens）；token 优先取 provider usage，否则字符数/4 保守估算。findCutPoint 从新往旧找合法切点（不切 toolResult，可标记 isSplitTurn），prepareCompaction 分出要摘要的消息与保留范围；compact 生成固定小节摘要（Goal / Constraints & Preferences / Progress / Key Decisions / Next Steps / Critical Context）并追加文件操作清单，写回一条 CompactionEntry；旧历史仍留在 JSONL 文件里，分叉路径另有 branch_summary。",
+      "key_mechanisms": [
+        "shouldCompact（core/compaction/compaction.ts:267）：contextTokens > contextWindow − settings.reserveTokens；默认 reserveTokens 16384、keepRecentTokens 20000（DEFAULT_COMPACTION_SETTINGS :126）",
+        "calculateContextTokens(:140) 优先 usage.totalTokens，否则 input+output+cacheRead+cacheWrite；getLastAssistantUsage(:166) 跳过 aborted/error/全零",
+        "estimateTokens(:298)：字符数 / 4 的保守估算，按角色计算文本、thinking、toolCall 参数、system sections/toolsAdded",
+        "触发原因 compaction_start reason：manual / threshold / overflow（agent-session.ts:224）",
+        "findCutPoint(:448) 从最新往回累加，够 keepRecentTokens 就停；只切 user/assistant 等合法消息，绝不切 toolResult；可切在轮次中间并标记 isSplitTurn + turnStartIndex",
+        "prepareCompaction(:861)：firstKeptEntryId、messagesToSummarize、turnPrefixMessages、tokensBefore、previousSummary、fileOps；末尾已是 compaction 则不再压",
+        "compact(:954) + generateSummary(:646) / generateSummaryWithUsage(:698) + SUMMARIZATION_PROMPT(:509) 生成固定小节的结构化摘要，并附加读写文件清单",
+        "CompactionEntry（session-manager.ts:91）：{ summary, firstKeptEntryId, tokensBefore, systemMessage?, usage? }，作为顶层 entry 追加",
+        "读回：buildContextEntries(:476) 只取最新摘要 + 从 firstKeptEntryId 保留的条目 + 之后条目；旧页仍在文件里可回放",
+        "分叉：generateBranchSummary（compaction/branch-summarization.ts:308）把被放弃分支压成 branch_summary entry"
+      ],
+      "step_count": 9,
+      "self_test": "自测：什么时候压？→ contextTokens 超过 contextWindow − reserveTokens；切哪？→ 从新往旧攒够 keepRecentTokens 的合法切点，绝不切 toolResult；丢了什么保了什么？→ 丢旧消息原文，保结构化摘要、文件操作、最近条目，完整文件历史仍在 JSONL 里。",
+      "source_files": [
+        "packages/coding-agent/src/core/compaction/compaction.ts",
+        "packages/coding-agent/src/core/compaction/branch-summarization.ts",
+        "packages/coding-agent/src/core/session-manager.ts"
+      ],
+      "html": "lessons/08-compaction/index.html",
+      "ai_json": "ai/lessons/08-compaction.json"
+    },
+    {
+      "lesson": 9,
+      "slug": "09-tool-implementations",
+      "title": "工具动手之前",
+      "metaphor": "关卡里的工人",
+      "question": "第 3 课讲的是工具管线的「关卡流程」，那么一个具体工具（读文件、改文件）自己长什么样，动手前后还有谁盯着？",
+      "summary": "内置工具是一份 ToolDefinition（name / description / JSON Schema / execute），经 wrapToolDefinition 包成 AgentTool 交给核心。模型给的参数按 schema 校验（prepareArguments 只做形状兼容）；read 通过 readCandidates 展开路径候选、findFile 选真实文件，检查 AbortSignal，并用 truncateHead 限制 2000 行 / 50KB；write/edit 用 withFileMutationQueue(s) 按真实路径串行化。AgentSession 用 beforeToolCall / afterToolCall 接扩展的 tool_call / tool_result 钩子，可改参数、拦截或替换结果。",
+      "key_mechanisms": [
+        "ToolDefinition（例：createReadToolDefinition，core/tools/read.ts:232）：name、description、parameters(JSON Schema)、outputSchema、constrainedSampling、execute、prompt snippet/guidelines",
+        "wrapToolDefinition（core/tools/tool-definition-wrapper.ts:31）把 ToolDefinition 包成 AgentTool 交给 agent 核心；execute 多带 ctx: ExtensionToolContext",
+        "参数按 schema 校验；prepareArguments 只兼容旧形状（如 edit 单条 oldText/newText → edits[]）",
+        "readCandidates（core/tools/path-utils.ts:42）按原样写法优先展开候选（NFD、窄空格、弯引号、file URL），findFile(:205) 选第一个存在且可访问的候选",
+        "read execute 检查 signal?.aborted，取消时 reject「Operation aborted」，异步步骤后再检查 aborted（read.ts:255 起）",
+        "truncateHead（core/tools/truncate.ts:82）：DEFAULT_MAX_LINES 2000 / DEFAULT_MAX_BYTES 50KB 先到先限，不返回半行；截断附「Use offset=N to continue」",
+        "withFileMutationQueue（core/tools/file-mutation-queue.ts:36）/ withFileMutationQueues(:47)：按 realpath + 平台大小写规则串行化同文件修改，不同文件并行",
+        "edit（core/tools/edit.ts:164）在 withFileMutationQueues 里做精确替换：旧文本必须唯一且互不重叠，返回 diff / patch details；write 同样在队列里",
+        "AgentSession 安装 beforeToolCall / afterToolCall（agent-session.ts:741）；runner.emitToolCall(:1262) 可改 input 或 block，emitToolResult(:1203) 可替换 content / details / isError / usage",
+        "结果形状：{ content, details, structuredContent? }；无 hook 时快速返回 undefined，不添开销"
+      ],
+      "step_count": 9,
+      "self_test": "自测：一个工具由什么组成？→ ToolDefinition（名字、描述、schema、execute）再包成 AgentTool；模型给的参数怎么安全落地？→ schema 校验 + 原样路径候选查找 + 取消检查 + 截断 + 同文件排队；谁能拦在工具前后？→ tool_call 与 tool_result 扩展钩子。",
+      "source_files": [
+        "packages/coding-agent/src/core/tools/read.ts",
+        "packages/coding-agent/src/core/tools/edit.ts",
+        "packages/coding-agent/src/core/tools/write.ts",
+        "packages/coding-agent/src/core/tools/path-utils.ts",
+        "packages/coding-agent/src/core/tools/truncate.ts",
+        "packages/coding-agent/src/core/tools/file-mutation-queue.ts",
+        "packages/coding-agent/src/core/tools/tool-definition-wrapper.ts",
+        "packages/coding-agent/src/core/agent-session.ts",
+        "packages/coding-agent/src/core/extensions/runner.ts"
+      ],
+      "html": "lessons/09-tool-implementations/index.html",
+      "ai_json": "ai/lessons/09-tool-implementations.json"
+    },
+    {
+      "lesson": 10,
+      "slug": "10-tui",
+      "title": "屏幕只是事件的投影",
+      "metaphor": "后厨传菜屏",
+      "question": "模型在远处想事情，终端屏幕上为什么能流畅地长出文字、又不整屏闪烁？",
+      "summary": "InteractiveMode 监听 AgentSessionEvent，在 handleEvent 里按事件类型增删改组件并 requestRender。组件实现 Component.render(width) 返回字符串行，Container 复用没变的子树（同数组引用）。TUI 把多次更新合并成帧；TuiMainScreen 把新行与 previousLines 比较，找出 firstChanged / lastChanged，只重画变化行；宽度/高度变化才 fullRender(true)。图片行、overlay、硬件光标各有特殊处理。",
+      "key_mechanisms": [
+        "AgentSessionEvent（agent-session.ts:211）：message_start、message_update、tool_execution_start、queue_update、entry_appended、agent_settled 等",
+        "InteractiveMode.handleEvent（modes/interactive/interactive-mode.ts:3662）switch event.type 增删改组件，然后 ui.requestRender()",
+        "Component 接口（packages/tui/src/tui.ts:124）：render(width) → readonly string[]，可返回缓存数组；handleInput / handleMouse 处理输入，不接触终端",
+        "Container 记住每个孩子的行；子组件返回同一个数组 → 整棵子树按引用复用（tui.ts:449–457、:506）",
+        "TUI.requestRender(:1266) 置 contentChanged 并合并成帧；renderFrame(:1297) 调 doRender 并记录帧耗时",
+        "TuiMainScreen（tui-main-screen.ts:142）保存 previousLines(:144)；差分查找 firstChanged / lastChanged(:457) 比较新旧行",
+        "只写从 firstChanged 起的终端输出；宽度变化必须 fullRender(true)，高度变化通常也重排（Termux 软键盘例外）；clearOnShrink 等可要求整屏清空",
+        "特殊处理：expandChangedRangeForKittyImages(:313)、compositeOverlays(tui.ts:1652)、positionHardwareCursor",
+        "分工：agent loop 不知道 TUI，TUI 不知道模型；事件流是协议，组件树算字符行，差分渲染写终端字节"
+      ],
+      "step_count": 9,
+      "self_test": "自测：事件、组件、差分渲染各是什么角色？→ 事件是界面与核心之间的协议；组件把状态和宽度算成字符行；差分渲染比较上一帧，只把变化的行写成终端字节。",
+      "source_files": [
+        "packages/coding-agent/src/core/agent-session.ts",
+        "packages/coding-agent/src/modes/interactive/interactive-mode.ts",
+        "packages/tui/src/tui.ts",
+        "packages/tui/src/tui-main-screen.ts"
+      ],
+      "html": "lessons/10-tui/index.html",
+      "ai_json": "ai/lessons/10-tui.json"
+    }
+  ]
+}

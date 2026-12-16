@@ -22,6 +22,8 @@
 lessons/01-event-lifecycle/index.html
 ```
 
+给 AI 读：先读 [`ai/index.json`](ai/index.json)（每课的总结、关键机制和自测题），需要完整步骤再读 `ai/lessons/<slug>.json`。说明见 [`ai/README.md`](ai/README.md)。
+
 ## 课程目录
 
 | 课 | 文件夹 | 比喻 | 讲什么 | 对应源码 | 状态 |
@@ -43,6 +45,8 @@ lessons/01-event-lifecycle/index.html
 ```
 assets/course.css      共享设计系统：配色、版式、控制条、按钮
 lessons/NN-slug/       每课一个文件夹，index.html 自包含（只依赖 ../../assets/course.css）
+ai/index.json          给 AI 读的课程总览（问题、总结、关键机制、自测）
+ai/lessons/NN-slug.json 每课完整 9 步 JSON（由对应网页整理）
 ```
 
 ## 约定

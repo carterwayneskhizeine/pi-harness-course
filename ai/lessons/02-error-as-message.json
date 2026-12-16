@@ -1,0 +1,132 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 2,
+  "slug": "02-error-as-message",
+  "title": "主厨从不吼人",
+  "metaphor": "主厨从不吼人",
+  "question": "pi 怎么处理出错——为什么错误被编码成消息而不是抛异常？",
+  "summary": "StreamFn 契约规定模型通道不 throw：网络/模型失败会变成一条 stopReason 为 error、带 errorMessage 的 assistant 消息，并照常广播 message_end / turn_end / agent_end。若循环自身崩溃，handleRunFailure 补发完整的事件序列；用户取消编码为 aborted。错误留在账本里，后续请求可以自愈。",
+  "key_mechanisms": [
+    "StreamFn 契约（types.ts:27–37）：绝不抛异常；失败产出 stopReason = error 的 AssistantMessage，原因写进 errorMessage",
+    "agent-loop.ts:254–265：读到 error 后不再开下一轮、不碰工具，直接收尾",
+    "错误同样走完 message_end → turn_end → agent_end；UI 只需会演一套剧本",
+    "异常方案的死局：抛异常会停在 message_update，message_end / turn_end / agent_end 全都不来",
+    "agent.ts:548 handleRunFailure 兜底补发 4 条广播，保证事件序列完整",
+    "aborted 与 error 是同一管线的两种原因；错误留在 transcript 中，下一次请求可见"
+  ],
+  "legend": [
+    {
+      "scene_label": "你",
+      "code_meaning": "用户"
+    },
+    {
+      "scene_label": "服务员",
+      "code_meaning": "Agent（兼领班）"
+    },
+    {
+      "scene_label": "主厨",
+      "code_meaning": "模型（LLM）"
+    },
+    {
+      "scene_label": "传菜口",
+      "code_meaning": "StreamFn"
+    },
+    {
+      "scene_label": "账本",
+      "code_meaning": "transcript"
+    },
+    {
+      "scene_label": "后厨广播",
+      "code_meaning": "事件（event）"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "你今天又来点单：「来一份番茄炒蛋」——和昨天一样的开场",
+      "log": {
+        "code": "agent_start + message_start / message_end（user）",
+        "gloss": "开门营业；点单钉进账本"
+      }
+    },
+    {
+      "step": 2,
+      "caption": "服务员把点单从传菜口递进厨房，主厨开始写回条——这条通道就叫 StreamFn",
+      "log": {
+        "code": "turn_start + message_start（assistant）+ message_update × N",
+        "gloss": "厨房开写，边写边播"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "事故！菜市场关门了（网络中断）。但看清楚：传菜口没有爆炸，厨房没有吼——只有烟",
+      "log": {
+        "code": "StreamFn 契约（types.ts:27–31）",
+        "gloss": "这条通道绝不 throw；出事也要递出一张纸条"
+      }
+    },
+    {
+      "step": 4,
+      "caption": "主厨递出一张正式回条：「今天做不了。原因：菜市场关门了。」——错误被写成一条普通消息，不是砸盘子",
+      "log": {
+        "code": "message_end（assistant · stopReason:\"error\"）",
+        "gloss": "回条钉进账本，原因写在 errorMessage 里"
+      }
+    },
+    {
+      "step": 5,
+      "caption": "服务员读到 stopReason:\"error\"——不再追第二轮、不碰任何工具，直接进入收尾（agent-loop.ts:254 的硬退出）",
+      "log": {
+        "code": "finishTurn → turn_end",
+        "gloss": "这张错误回条随本轮一起归档"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "打烊广播照常响起。大厅今天看到的剧目和成功那天一字不差：开单 → 回条 → 归档 → 打烊——UI 只需要会演一个剧本",
+      "log": {
+        "code": "agent_end",
+        "gloss": "run 结束；错误回条就在 messages 里"
+      }
+    },
+    {
+      "step": 7,
+      "caption": "反面教材：假如主厨会「吼人」（抛异常）——广播永远停在 message_update，message_end / turn_end / agent_end 全都不来，屏幕卡在半句话，账本上什么都没留下",
+      "log": {
+        "code": "（没有广播）",
+        "gloss": "这就是异常方案的死局：每种事故都得单独写剧本"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "那如果连后厨流程自己都崩了呢？领班（还是那位服务员）亲自补写一张纸条，把 message_start / message_end / turn_end / agent_end 全部补齐——大厅永远看到完整剧目（agent.ts:548 handleRunFailure）",
+      "log": {
+        "code": "handleRunFailure：补发 4 条广播",
+        "gloss": "承诺：任何结局都走同一套事件序列"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "错误留在账本里的回报：下次点单主厨翻账本就看到上次失败的原因，自己就换了方案——这就是「继续/重试」能自愈的原因。你按「停止」时，递出的也是同一种纸条（stopReason:\"aborted\"）",
+      "log": {
+        "code": "aborted 与 error：同一管线的两种原因",
+        "gloss": "纸条格式不变，大厅剧本不变"
+      }
+    }
+  ],
+  "self_test": "自测题：事故发生在「正在写」的半路上，账本最后留下什么？——一张写着原因的回条（stopReason:\"error\"）。异常从来不会出现在这本账本里。",
+  "source_note": "本页对应真实源码：StreamFn 契约 types.ts:27–37 · 读到 error 的硬退出 agent-loop.ts:254–265 · 领班兜底 agent.ts:548–564（handleRunFailure）。程序员版见 whitenote 带读计划第 2 轮。",
+  "source_code_refs": [
+    "types.ts:27–37",
+    "agent-loop.ts:254–265",
+    "agent.ts:548–564"
+  ],
+  "source_files": [
+    "packages/agent/src/types.ts",
+    "packages/agent/src/agent-loop.ts",
+    "packages/agent/src/agent.ts"
+  ],
+  "html": "lessons/02-error-as-message/index.html",
+  "ai_json": "ai/lessons/02-error-as-message.json"
+}

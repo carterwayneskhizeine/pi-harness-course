@@ -1,0 +1,130 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 1,
+  "slug": "01-event-lifecycle",
+  "title": "一次点单的旅行",
+  "metaphor": "餐厅点单",
+  "question": "pi 的 Agent 循环是怎么干活的——一条 prompt 从 agent_start 到 agent_end 的完整生命周期是什么？",
+  "summary": "一次 agent.prompt() 对应一个 run：agent_start → turn_start → system/user 消息入账 → assistant 流式输出（message_update）→ 若 stopReason=toolUse 则执行工具并记录 toolResult → 再开一轮 turn → 最终 assistant 回答 → turn_end → agent_end。事件顺序固定，UI 只按同一套剧本演出。",
+  "key_mechanisms": [
+    "事件生命周期：agent_start → turn_start → message_start/update/end → tool_execution_start/update/end → turn_end → agent_end",
+    "assistant 的 stopReason = toolUse 时触发工具执行；工具结果以 toolResult 入账，进入下一轮 turn",
+    "tool_execution_start/update/end 先广播，toolResult 再钉进 transcript",
+    "prompt() 等 agent_end 之后才返回；收尾前还会检查 steering / follow-up 队列",
+    "循环状态主要在 transcript 和事件流里，UI 不需要额外状态"
+  ],
+  "legend": [
+    {
+      "scene_label": "你",
+      "code_meaning": "用户"
+    },
+    {
+      "scene_label": "服务员",
+      "code_meaning": "Agent"
+    },
+    {
+      "scene_label": "主厨",
+      "code_meaning": "模型（LLM）"
+    },
+    {
+      "scene_label": "助理",
+      "code_meaning": "工具"
+    },
+    {
+      "scene_label": "账本",
+      "code_meaning": "transcript"
+    },
+    {
+      "scene_label": "后厨广播",
+      "code_meaning": "事件（event）"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "你把点单递给服务员：「帮我看看仓库里有什么」——本轮服务（一次 run）开始了",
+      "log": {
+        "code": "agent_start",
+        "gloss": "饭店开门营业，服务员上岗"
+      }
+    },
+    {
+      "step": 2,
+      "caption": "服务员先把「今日可借工具清单」送进厨房——主厨只能要清单上有的东西",
+      "log": {
+        "code": "turn_start · message_start / message_end（system）",
+        "gloss": "新一轮开始；工具清单钉上账本"
+      }
+    },
+    {
+      "step": 3,
+      "caption": "点单正式记入账本——从现在起，账本上写过的话就是主厨的「记忆」",
+      "log": {
+        "code": "message_start / message_end（user）",
+        "gloss": "你的点单被钉进账本"
+      }
+    },
+    {
+      "step": 4,
+      "caption": "主厨读账本，开始一个字一个字写回条——大厅此刻只能看到「正在写」，这叫流式（streaming）",
+      "log": {
+        "code": "message_start（assistant）+ message_update × N",
+        "gloss": "主厨开写，边写边播"
+      }
+    },
+    {
+      "step": 5,
+      "caption": "回条写完了，结尾居然是「要食材」——主厨没做菜，先要东西（停止原因 stopReason = toolUse）",
+      "log": {
+        "code": "message_end（assistant · toolCall）",
+        "gloss": "回条钉进账本，里面有一条工具请求"
+      }
+    },
+    {
+      "step": 6,
+      "caption": "服务员把领料单交给助理——工具开始干活（干活的这段时间，你可以随时按「停止」）",
+      "log": {
+        "code": "tool_execution_start",
+        "gloss": "助理出发去仓库"
+      }
+    },
+    {
+      "step": 7,
+      "caption": "助理把食材搬回厨房——注意：先广播「送到了」，然后入库单才钉进账本",
+      "log": {
+        "code": "tool_execution_update → tool_execution_end（toolResult）",
+        "gloss": "搬运中 → 送达；入库单钉上账本"
+      }
+    },
+    {
+      "step": 8,
+      "caption": "第二轮开始：主厨看到账本里的食材，这回真正把菜做完，不再要东西",
+      "log": {
+        "code": "turn_start + message_start / message_end（assistant 最终）",
+        "gloss": "第二次请求；最终回答钉上账本"
+      }
+    },
+    {
+      "step": 9,
+      "caption": "服务员确认没人插话（steering）、没人排队加单（follow-up），宣布打烊，菜端给你——到这里 prompt() 才返回",
+      "log": {
+        "code": "turn_end + agent_end",
+        "gloss": "本轮归档；整个 run 结束"
+      }
+    }
+  ],
+  "self_test": "菜上桌，账本完整。这就是一次 prompt 在 pi 里的完整一生（共 9 步）。",
+  "source_note": "本页故事逐字对应真实代码：packages/agent/src/agent-loop.ts 的 runLoop（172–330 行）。想看程序员版，见 whitenote「图解 1/4 – 4/4」。",
+  "source_code_refs": [
+    "packages/agent/src/agent-loop.ts",
+    "runLoop"
+  ],
+  "source_files": [
+    "packages/agent/src/agent-loop.ts",
+    "packages/agent/src/agent.ts",
+    "packages/agent/src/types.ts"
+  ],
+  "html": "lessons/01-event-lifecycle/index.html",
+  "ai_json": "ai/lessons/01-event-lifecycle.json"
+}

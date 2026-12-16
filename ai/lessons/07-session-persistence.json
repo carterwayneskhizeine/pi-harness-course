@@ -1,0 +1,203 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 7,
+  "slug": "07-session-persistence",
+  "title": "一本能倒带的流水账",
+  "metaphor": "记账本",
+  "question": "对话历史存成什么，才能随时恢复、回到任意一步、再长出新的分支？",
+  "summary": "SessionManager 用追加式 JSONL 文件保存会话：首行 SessionHeader，每行一条 SessionEntry（带 id/parentId/timestamp），形成树；leafId 指向当前位置，追加把新条目接到 leaf 下，branch 只移动 leafId。open 时逐行解析并重建 byId/leafId，旧版本迁移到 CURRENT_SESSION_VERSION=3；buildContextEntries 按最新 compaction 裁剪上下文，但旧页仍留在文件里。",
+  "key_mechanisms": [
+    "SessionManager.create/open（packages/coding-agent/src/core/session-manager.ts:1805/1816）管理会话文件",
+    "SessionEntry 联合类型（:183）：message、model_change、thinking_level_change、usage、compaction、branch_summary、context_edit、custom、custom_message、label、session_info",
+    "appendMessage(:1247) 生成 SessionMessageEntry { type, id, parentId, timestamp, message }；parentId 等于当前 leafId",
+    "_appendEntry(:1222) 更新内存后 _persist(:1203)：首次写创建文件并写头部，此后 appendFileSync 一行；写失败回滚内存并恢复 leafId",
+    "文件格式 JSONL：SessionHeader（:43）首行，version 为 CURRENT_SESSION_VERSION = 3；之后每行一条 entry",
+    "树结构：id + parentId，leafId 当前位置；buildSessionPath(:390) 从 leaf 沿 parentId 到根再反转",
+    "branch(:1629) 仅移动 leafId，不改历史；resetLeaf(:1641)；createBranchedSession(:1682) 导出单条路径成新文件",
+    "恢复：loadEntriesFromFile(:630) 逐行解析，_buildIndex(:1125) 重建 byId 与 leafId，migrateSessionEntries(:350) 迁移旧版本",
+    "buildContextEntries(:476) 取路径上最新 compaction：摘要 + 从 firstKeptEntryId 起保留的条目 + 之后条目；sessionEntryToContextMessages(:439) 负责投影"
+  ],
+  "legend": [
+    {
+      "scene_label": "现场",
+      "code_meaning": "AgentSession 对话"
+    },
+    {
+      "scene_label": "记账员",
+      "code_meaning": "SessionManager"
+    },
+    {
+      "scene_label": "账本",
+      "code_meaning": "JSONL 文件"
+    },
+    {
+      "scene_label": "指针",
+      "code_meaning": "leafId"
+    },
+    {
+      "scene_label": "树",
+      "code_meaning": "id + parentId"
+    },
+    {
+      "scene_label": "恢复",
+      "code_meaning": "open · _buildIndex"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "记账员上场：SessionManager 负责一个会话文件里的全部记录。create 开新账，open 打开旧账，continueRecent 接着最近一次聊——上层只跟它说话，不直接碰文件",
+      "log": {
+        "code": "SessionManager.create / open（:1805 / :1816）",
+        "gloss": "构造时创建新会话或载入已有文件；每条记录有 id、parentId"
+      },
+      "board": [
+        {
+          "role": "header",
+          "text": "SessionHeader { type: \"session\", version: 3, id, cwd… }"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "每说一句就追加：appendMessage 造一条 SessionMessageEntry——type 是 message，带上 id、parentId、timestamp 和 message——然后交给 _appendEntry",
+      "log": {
+        "code": "appendMessage → SessionMessageEntry（:1247）",
+        "gloss": "parentId 等于当前的 leafId；追加后 leafId 移到这条新记录"
+      },
+      "board": [
+        {
+          "role": "message",
+          "text": "message · 用户：帮我读一下 read.ts"
+        },
+        {
+          "role": "message",
+          "text": "message · assistant：好，我调用 read"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "caption": "账本格式是 JSONL：第一行是 session 头，之后每行一条 entry。_persist 第一次写时创建文件并写完整头部，此后每次只 appendFileSync 一行——不动前面任何一页",
+      "log": {
+        "code": "_persist → appendFileSync（:1203）",
+        "gloss": "只有出现过 user / assistant 消息才真正建文件，空会话不留文件"
+      },
+      "board": [
+        {
+          "role": "message",
+          "text": "message · toolResult：read.ts 的内容"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "它是树，不是列表：每条 entry 的 parentId 指向它前面那条，leafId 指向你现在站的位置。buildSessionPath 从 leaf 沿 parentId 一路走到根，再反转，就是当前对话路径",
+      "log": {
+        "code": "buildSessionPath（:390）· leafId",
+        "gloss": "leaf 默认取最后一条；也可以指定别的 leafId 看另一条路径"
+      },
+      "board": [
+        {
+          "role": "leaf",
+          "text": "leafId 指向最新 entry；parentId 把它接回上一页"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "账本不只记消息：SessionEntry 是个联合类型——message、model_change、thinking_level_change、usage、compaction、branch_summary、context_edit、custom、custom_message、label、session_info。模型的切换、压缩摘要、扩展状态都能靠账本重放",
+      "log": {
+        "code": "SessionEntry 联合类型（:183）",
+        "gloss": "条目都继承 { type, id, parentId, timestamp }（:57）"
+      },
+      "board": [
+        {
+          "role": "meta",
+          "text": "model_change · 切到 provider / modelId"
+        },
+        {
+          "role": "compaction",
+          "text": "compaction · 摘要 + firstKeptEntryId + tokensBefore"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "caption": "恢复：open 读取文件、逐行解析，_buildIndex 重建 byId 索引和 leafId。旧版本文件会按 CURRENT_SESSION_VERSION = 3 迁移；解析坏行不会炸掉整个会话，会跳过它",
+      "log": {
+        "code": "_buildIndex（:1125）· migrateSessionEntries（:350）",
+        "gloss": "byId 让任意 id 一秒找到对应页；leafId 取最后一条有效 entry"
+      },
+      "board": [
+        {
+          "role": "meta",
+          "text": "重开文件：逐行 parse → byId 重建 → leafId 指向末条"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "倒带与分支：branch(branchFromId) 只把 leafId 挪到某个旧节点，不改也不删任何历史。下一次 append 就自然长成那个节点的孩子，形成新分支；createBranchedSession 还能把一条路径单独导出成新文件",
+      "log": {
+        "code": "branch（:1629）· resetLeaf（:1641）· createBranchedSession（:1682）",
+        "gloss": "分支就是「换一个父节点继续写」，追加式账本天然支持"
+      },
+      "board": [
+        {
+          "role": "branch",
+          "text": "branch(\"B\") → 新记录成为 B 的孩子 B1"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "caption": "写失败也不留歪账：_appendEntry 先更新内存再把新页写盘；如果磁盘写失败，catch 会把内存里的这条弹掉、删掉 byId、把 leafId 恢复到之前——保证内存里的父指针和文件永远一致",
+      "log": {
+        "code": "_appendEntry 的 catch 回滚（:1222）",
+        "gloss": "没写进去的记录绝不能变成后面记录的父亲，否则文件里就有悬空 parentId"
+      },
+      "board": [
+        {
+          "role": "meta",
+          "text": "写失败 → 内存弹出、byId 删除、leafId 还原"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "caption": "读的时候也懂压缩：buildContextEntries 沿当前路径找到最新的 compaction，把上下文变成「那条摘要 + 从 firstKeptEntryId 起保留的条目 + 它之后的条目」，更早的页不在给模型的消息里，但仍在文件里。自测：为什么追加式账本能倒带、能分支、还能恢复？→ 历史从不改写，位置是指针，路径靠父指针重算",
+      "log": {
+        "code": "buildContextEntries（:476）· sessionEntryToContextMessages（:439）",
+        "gloss": "compaction 摘要投影为一条 compactionSummary 消息；branch_summary 也投影进上下文"
+      },
+      "board": [
+        {
+          "role": "compaction",
+          "text": "上下文 = 最新 compaction 摘要 + 从 firstKeptEntryId 起保留的条目 + 之后的条目"
+        }
+      ]
+    }
+  ],
+  "self_test": "自测：为什么会话存成追加式 JSONL + id/parentId 树？→ 历史永不改写，所以能任意恢复；当前位置只是一个 leafId 指针，所以能倒带和分支；路径每次沿 parentId 走一遍就能重算。",
+  "source_note": "本页对应真实源码：packages/coding-agent/src/core/session-manager.ts 的 SessionHeader（43）/ SessionEntry 联合类型（183）/ SessionManager.create（1805）/ open（1816）/ appendMessage（1247）/ _appendEntry（1222）/ _persist（1203）/ branch（1629）/ buildSessionPath（390）/ buildContextEntries（476）。",
+  "source_code_refs": [
+    "packages/coding-agent/src/core/session-manager.ts",
+    "SessionHeader",
+    "SessionEntry",
+    "SessionManager.create",
+    "open",
+    "appendMessage",
+    "_appendEntry",
+    "_persist",
+    "branch",
+    "buildSessionPath",
+    "buildContextEntries"
+  ],
+  "source_files": [
+    "packages/coding-agent/src/core/session-manager.ts"
+  ],
+  "html": "lessons/07-session-persistence/index.html",
+  "ai_json": "ai/lessons/07-session-persistence.json"
+}

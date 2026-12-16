@@ -1,0 +1,218 @@
+{
+  "schema": "pi-harness-course-lesson/v1",
+  "lesson": 9,
+  "slug": "09-tool-implementations",
+  "title": "工具动手之前",
+  "metaphor": "关卡里的工人",
+  "question": "第 3 课讲的是工具管线的「关卡流程」，那么一个具体工具（读文件、改文件）自己长什么样，动手前后还有谁盯着？",
+  "summary": "内置工具是一份 ToolDefinition（name / description / JSON Schema / execute），经 wrapToolDefinition 包成 AgentTool 交给核心。模型给的参数按 schema 校验（prepareArguments 只做形状兼容）；read 通过 readCandidates 展开路径候选、findFile 选真实文件，检查 AbortSignal，并用 truncateHead 限制 2000 行 / 50KB；write/edit 用 withFileMutationQueue(s) 按真实路径串行化。AgentSession 用 beforeToolCall / afterToolCall 接扩展的 tool_call / tool_result 钩子，可改参数、拦截或替换结果。",
+  "key_mechanisms": [
+    "ToolDefinition（例：createReadToolDefinition，core/tools/read.ts:232）：name、description、parameters(JSON Schema)、outputSchema、constrainedSampling、execute、prompt snippet/guidelines",
+    "wrapToolDefinition（core/tools/tool-definition-wrapper.ts:31）把 ToolDefinition 包成 AgentTool 交给 agent 核心；execute 多带 ctx: ExtensionToolContext",
+    "参数按 schema 校验；prepareArguments 只兼容旧形状（如 edit 单条 oldText/newText → edits[]）",
+    "readCandidates（core/tools/path-utils.ts:42）按原样写法优先展开候选（NFD、窄空格、弯引号、file URL），findFile(:205) 选第一个存在且可访问的候选",
+    "read execute 检查 signal?.aborted，取消时 reject「Operation aborted」，异步步骤后再检查 aborted（read.ts:255 起）",
+    "truncateHead（core/tools/truncate.ts:82）：DEFAULT_MAX_LINES 2000 / DEFAULT_MAX_BYTES 50KB 先到先限，不返回半行；截断附「Use offset=N to continue」",
+    "withFileMutationQueue（core/tools/file-mutation-queue.ts:36）/ withFileMutationQueues(:47)：按 realpath + 平台大小写规则串行化同文件修改，不同文件并行",
+    "edit（core/tools/edit.ts:164）在 withFileMutationQueues 里做精确替换：旧文本必须唯一且互不重叠，返回 diff / patch details；write 同样在队列里",
+    "AgentSession 安装 beforeToolCall / afterToolCall（agent-session.ts:741）；runner.emitToolCall(:1262) 可改 input 或 block，emitToolResult(:1203) 可替换 content / details / isError / usage",
+    "结果形状：{ content, details, structuredContent? }；无 hook 时快速返回 undefined，不添开销"
+  ],
+  "legend": [
+    {
+      "scene_label": "工具柜台",
+      "code_meaning": "ToolDefinition"
+    },
+    {
+      "scene_label": "找路台",
+      "code_meaning": "readCandidates · findFile"
+    },
+    {
+      "scene_label": "工人",
+      "code_meaning": "read / edit / write"
+    },
+    {
+      "scene_label": "排队栏杆",
+      "code_meaning": "withFileMutationQueue"
+    },
+    {
+      "scene_label": "前关卡",
+      "code_meaning": "tool_call 钩子"
+    },
+    {
+      "scene_label": "后关卡",
+      "code_meaning": "tool_result 钩子"
+    }
+  ],
+  "step_count": 9,
+  "steps": [
+    {
+      "step": 1,
+      "caption": "工具不是魔法函数：每个内置工具是一份 ToolDefinition——name、description、parameters（JSON Schema）、outputSchema、constrainedSampling、execute，还有给系统提示词用的 snippet 和 guidelines。模型看描述决定何时点它",
+      "log": {
+        "code": "createReadToolDefinition（read.ts:232）",
+        "gloss": "read / edit / write / bash 等都按这个形状定义；参数模式用 TypeBox 写"
+      },
+      "board": [
+        {
+          "role": "def",
+          "text": "ToolDefinition { name, description, parameters, outputSchema, execute… }"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "caption": "包装一下交给核心：wrapToolDefinition 把 ToolDefinition 包成 agent 循环认识的 AgentTool；execute 多带一个 ctx 参数（扩展上下文），其余 name、label、description、parameters 原样透传。核心只认识 AgentTool，不认识 CLI 的扩展细节",
+      "log": {
+        "code": "wrapToolDefinition（tool-definition-wrapper.ts:31）",
+        "gloss": "createReadTool 就是 createReadToolDefinition 再 wrap 一下（read.ts:369）"
+      },
+      "board": [
+        {
+          "role": "def",
+          "text": "wrapToolDefinition → AgentTool { name, label, description, parameters, execute }"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "caption": "模型给的参数不可信：进入 execute 前先按 schema 校验，得到带类型的 params。某些工具用 prepareArguments 兼容旧形状（比如 edit 把单条 oldText/newText 改写成 edits[]），再交给正常的执行逻辑",
+      "log": {
+        "code": "readSchema：{ path, offset?, limit? } · editSchema：{ path, edits[] }",
+        "gloss": "prepareArguments 只做形状兼容；之后的逻辑仍然吃标准参数"
+      },
+      "board": [
+        {
+          "role": "prep",
+          "text": "read 参数：{ path: string, offset?: number, limit?: number }"
+        },
+        {
+          "role": "prep",
+          "text": "edit 参数：{ path, edits: [{ oldText, newText }] }（互不重叠）"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "caption": "先找文件：readCandidates(path, cwd) 把模型写的路径展开成按顺序尝试的候选写法（包括 macOS 名字常见的 NFD 分解、窄不换行空格、弯引号，甚至 file:// URL）；findFile 逐个探测，选第一个存在且可访问的，失败时报告「在哪个写法上出了什么错」",
+      "log": {
+        "code": "readCandidates（path-utils.ts:42）· findFile（:205）",
+        "gloss": "候选按「原样写法优先」排序；ENOENT 算不存在，其他错误直接抛出"
+      },
+      "board": [
+        {
+          "role": "path",
+          "text": "候选写法：原样 → UNICODE 空格变普通 → NFD 分解 → 弯引号…，取第一个存在且可读的"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "caption": "动手前先看取消信号：read 的 execute 一开始就检查 signal?.aborted，已取消就拒绝「Operation aborted」；随后在读取过程中挂 abort 监听，异步步骤结束后也再检查一次 aborted，保证取消后不再白干活、也不会把结果当成成功返回",
+      "log": {
+        "code": "read.ts:255 的 Promise 内 signal 检查与 onAbort",
+        "gloss": "工具也是可取消的；取消用拒绝（错误结果）表达，不留下悬空 Promise"
+      },
+      "board": [
+        {
+          "role": "abort",
+          "text": "signal.aborted → reject(new Error(\"Operation aborted\"))；异步后再次检查 aborted"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "caption": "大文件不整本塞给模型：truncateHead 同时受两个上限约束——默认最多 2000 行、最多 50KB 字节，谁先到算谁，而且不返回半行。被截断时 read 在输出末尾加上「Showing lines X–Y… Use offset=N to continue.」，让模型能自己接着读",
+      "log": {
+        "code": "truncateHead（truncate.ts:82）· DEFAULT_MAX_LINES 2000 · DEFAULT_MAX_BYTES 50KB",
+        "gloss": "首行就超字节限制时给出 bash sed/head 兜底提示；用户传的 limit 先于截断生效"
+      },
+      "board": [
+        {
+          "role": "truncate",
+          "text": "truncateHead：行数 2000 / 字节 50KB 取先到的；附 offset 续读提示"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "caption": "写文件要排队：两个工具调用同时改同一个文件会互相覆盖。withFileMutationQueue 按文件的真实路径维护队列，同一文件的修改串行执行，不同文件仍然并行；write 直接用单路径版本，edit 因为可能按候选写法选文件，用 withFileMutationQueues 把所有可能路径都排上",
+      "log": {
+        "code": "withFileMutationQueue（file-mutation-queue.ts:36）· withFileMutationQueues（:47）",
+        "gloss": "键取 realpath + 平台大小写规则：符号链接、大小写、不同写法指向同一文件也是同一队"
+      },
+      "board": [
+        {
+          "role": "queue",
+          "text": "同一个真实路径 → 一条串行队列；不同路径 → 并行"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "caption": "edit 在队列里做精确替换：模型给出多组 oldText/newText，全部对照原始文件内容匹配、不能重叠；工具读出 buffer、应用替换、写回，结果里带 diff 和标准 patch 作为 details。write 同样在队列里创建目录并写文件",
+      "log": {
+        "code": "edit.ts:164 withFileMutationQueues(...) · EditToolDetails { diff, patch }",
+        "gloss": "改的是原始文本的一次性匹配，不是逐条改完再匹配；操作都在队列回调里完成"
+      },
+      "board": [
+        {
+          "role": "queue",
+          "text": "edit：对照原文件匹配全部 edits → 写回 → 返回 diff / patch"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "caption": "两扇关卡兜底：AgentSession 把 agent 的 beforeToolCall / afterToolCall 接到扩展钩子——调用前跑 tool_call 处理器，可改 input（原地修改）或返回 block 直接拦下；调用后跑 tool_result 处理器，可替换 content、details、isError、usage。没有任何处理器时快速返回 undefined，不添开销。最终结果是 { content, details, structuredContent? }，交给第 3 课的管线记成 toolResult。自测：模型只负责给参数，谁负责找文件、截断、排队、拦截？→ 工具实现和外壳钩子",
+      "log": {
+        "code": "agent-session.ts:741 _installAgentToolHooks · runner.ts:1203 / :1262",
+        "gloss": "tool_call 拦截先于执行；tool_result 修改在图片归一化之前；结构化结果可被钩子一并替换或丢弃"
+      },
+      "board": [
+        {
+          "role": "hook",
+          "text": "beforeToolCall → tool_call（可改 input / block）· afterToolCall → tool_result（可改 content / isError / usage）"
+        }
+      ]
+    }
+  ],
+  "self_test": "自测：一个工具由什么组成？→ ToolDefinition（名字、描述、schema、execute）再包成 AgentTool；模型给的参数怎么安全落地？→ schema 校验 + 原样路径候选查找 + 取消检查 + 截断 + 同文件排队；谁能拦在工具前后？→ tool_call 与 tool_result 扩展钩子。",
+  "source_note": "本页对应真实源码：packages/coding-agent/src/core/tools/read.ts 的 createReadToolDefinition（232）· tool-definition-wrapper.ts 的 wrapToolDefinition（31）· path-utils.ts 的 readCandidates（42）/ findFile（205）· truncate.ts 的 DEFAULT_MAX_LINES / DEFAULT_MAX_BYTES 与 truncateHead（82）· file-mutation-queue.ts 的 withFileMutationQueue（36）/ withFileMutationQueues（47）· edit.ts 的 withFileMutationQueues 调用（164）· agent-session.ts 的 _installAgentToolHooks（741）· extensions/runner.ts 的 emitToolResult（1203）/ emitToolCall（1262）。",
+  "source_code_refs": [
+    "packages/coding-agent/src/core/tools/read.ts",
+    "createReadToolDefinition",
+    "tool-definition-wrapper.ts",
+    "wrapToolDefinition",
+    "path-utils.ts",
+    "readCandidates",
+    "findFile",
+    "truncate.ts",
+    "DEFAULT_MAX_LINES",
+    "DEFAULT_MAX_BYTES",
+    "truncateHead",
+    "file-mutation-queue.ts",
+    "withFileMutationQueue",
+    "withFileMutationQueues",
+    "edit.ts",
+    "withFileMutationQueues",
+    "agent-session.ts",
+    "_installAgentToolHooks",
+    "extensions/runner.ts",
+    "emitToolResult",
+    "emitToolCall"
+  ],
+  "source_files": [
+    "packages/coding-agent/src/core/tools/read.ts",
+    "packages/coding-agent/src/core/tools/edit.ts",
+    "packages/coding-agent/src/core/tools/write.ts",
+    "packages/coding-agent/src/core/tools/path-utils.ts",
+    "packages/coding-agent/src/core/tools/truncate.ts",
+    "packages/coding-agent/src/core/tools/file-mutation-queue.ts",
+    "packages/coding-agent/src/core/tools/tool-definition-wrapper.ts",
+    "packages/coding-agent/src/core/agent-session.ts",
+    "packages/coding-agent/src/core/extensions/runner.ts"
+  ],
+  "html": "lessons/09-tool-implementations/index.html",
+  "ai_json": "ai/lessons/09-tool-implementations.json"
+}
