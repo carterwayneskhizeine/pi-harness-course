@@ -8,6 +8,7 @@
 |---|---|
 | 起点数据：pi 各模块代码量统计 | [如果你说的"核心"是 Agent 怎么循环干活](https://whitenote.goldierill.com/share/cmw5g2uit0030bbkmb1otq8se) |
 | 第 0 篇：五轮带读计划 | [pi harness 带读计划](https://whitenote.goldierill.com/share/cmxqccfas00029wkmlikyo2l3) |
+| 续课计划（6–10 课） | [pi harness 课件续课计划](https://whitenote.goldierill.com/share/cmxqkwbp200139wkmy00a9sx0) |
 | 图解 1/4：分层地图（Mermaid） | [flowchart](https://whitenote.goldierill.com/share/cmxqcjbq100089wkmkmb7qnxm) |
 | 图解 2/4：runLoop 双循环（Mermaid） | [flowchart](https://whitenote.goldierill.com/share/cmxqcjcaz00099wkm5jiik1h4) |
 | 图解 3/4：一次 prompt 的完整时序（Mermaid） | [sequenceDiagram](https://whitenote.goldierill.com/share/cmxqcjd79000a9wkmbva3a0vl) |
@@ -30,6 +31,21 @@ lessons/01-event-lifecycle/index.html
 | 3 一张领料单的关卡 | `lessons/03-tool-pipeline` | 领料要过安检 | 工具管线：查单 → 安检 → 干活 → 复核，任何结局都记一条 toolResult | `agent-loop.ts` 518–913 | 完成 |
 | 4 谁在管账本 | `lessons/04-stateful-shell` | 大厅经理 | Agent 状态外壳：steering / follow-up 队列、isStreaming 归谁改 | `agent.ts` 151–628 | 完成 |
 | 5 墙上的工具清单 | `lessons/05-transcript-and-proxy` | 菜单贴墙上 | 工具声明为什么放 transcript；StreamFn 走网络（SSE） | `agent-loop.ts` 342–372；`proxy.ts` | 完成 |
+
+## 后续课程（计划中）
+
+五课讲完 `packages/agent` 之后，不按代码量补模块，而是顺着一次请求往外走：模型接入层 `ai` → 会话与持久化 `coding-agent` → 可选的界面层 `tui`。`chord`、`durable`、包管理、provider 认证与计费暂不展开。
+
+| 课 | 文件夹（预留） | 比喻 | 讲什么 | 对应源码 |
+|---|---|---|---|---|
+| 0 十五万行先看哪 | `lessons/00-repo-map` | 逛商场先看导览图 | 七个模块的分工与阅读顺序，哪些是 harness 核心、哪些可先跳过 | 全仓 `packages/*` |
+| 6 后厨分口上菜 | `lessons/06-ai-streaming` | 多人分头报菜名 | `ai` 流式层：SSE 碎片、半截 JSON 拼工具参数、哪些错误值得重试 | `ai/src/utils/streaming-json.ts`；`utils/retry.ts`；`api/*` |
+| 7 一本能倒带的流水账 | `lessons/07-session-persistence` | 记账本可翻回任意页 | 会话 JSONL、`SessionEntry`、恢复与分叉 | `coding-agent/src/core/session-manager.ts` |
+| 8 本子写满了怎么办 | `lessons/08-compaction` | 笔记太多折成一页摘要 | 上下文压缩：何时触发、怎么估 token、压完丢什么保什么 | `core/compaction/compaction.ts`；`branch-summarization.ts` |
+| 9 工具动手之前 | `lessons/09-tool-implementations` | 关卡里的工人 | 单个工具实现：截断、路径边界、写文件排队、扩展 hooks | `core/tools/*`；`core/extensions/runner.ts` |
+| 10（可选）屏幕只是事件的投影 | `lessons/10-tui` | 后厨窗口的传菜屏 | `tui` 把 `AgentEvent` 变成组件与差分重绘 | `tui/src/*` |
+
+路径相对 `packages/`。续课约定与前五课相同。
 
 ## 项目结构
 
