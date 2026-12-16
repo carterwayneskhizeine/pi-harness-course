@@ -44,3 +44,7 @@ lessons/NN-slug/       每课一个文件夹，index.html 自包含（只依赖 
 - 控制条统一：说明文字在左（`#caption`），「上一步 / 下一步」在右（`#prev` / `#next` / `#stepinfo`），紧贴动画下方；到最后一步再点「下一步」回到第一步循环。
 - 界面状态由「播到了第几步」唯一决定：回退 = 重放前 n 步，不做反向撤销。
 - 面板里出现的代码名（`agent_start` 等）必须与真实源码一致，行号以 `packages/agent/src` 为准。
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。
