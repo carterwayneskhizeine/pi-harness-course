@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一张领料单的关卡 · 工具管线（pi 第 3 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（仓库关卡）—— */
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 14px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.assistant { background: var(--accent); }
+  .role.toolResult { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #log li {
+    list-style: none;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+
+  /* SVG 内部 */
+  .figure { transition: transform .3s ease; transform-box: fill-box; transform-origin: center; }
+  .station.active .figure { transform: scale(1.1); }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .45; }
+  .name { font-size: 16px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+
+  /* 关卡灯 */
+  .lamp rect { fill: #f1ece2; stroke: #2b2724; stroke-width: 2; transition: fill .3s ease, stroke .3s ease; }
+  .lamp text { font-size: 14px; font-weight: 700; fill: var(--muted); transition: fill .3s ease; }
+  .lamp.past rect { fill: #d8ece9; stroke: var(--teal); }
+  .lamp.past text { fill: var(--teal); }
+  .lamp.active rect { fill: var(--accent); stroke: var(--accent); }
+  .lamp.active text { fill: #fff; }
+  #timerText { font-size: 14px; font-weight: 700; fill: var(--accent); }
+
+  /* 反面教材：停工印章 */
+  #stopstamp { transition: opacity .4s ease; }
+  #stopstamp circle { fill: rgba(250, 246, 239, .85); stroke: var(--accent); stroke-width: 5; }
+  #stopstamp text { font-size: 58px; font-weight: 800; fill: var(--accent); }
+
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>一张领料单的关卡</h1>
+    <p class="sub">第 3 课 · 主厨要的东西怎么一步步变成结果——每张领料单都要过四道关卡，任何结局都有下落。点「下一步」。</p>
+    <div class="legend">
+      <span>单子 = <b>toolCall</b></span>
+      <span>查单 = <b>存在性 + 参数校验</b></span>
+      <span>保安 = <b>beforeToolCall</b></span>
+      <span>工人 = <b>工具 execute</b></span>
+      <span>复核员 = <b>afterToolCall</b></span>
+      <span>完工记录 = <b>toolResult</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -75 1000 330" role="img" aria-label="场景：服务员、关卡口、工位、复核台、记录台，上方一排关卡灯">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+      </defs>
+
+      <!-- 关卡灯 -->
+      <g id="lamps">
+        <g class="lamp"><rect x="180" y="-40" width="118" height="32" rx="8"/><text x="239" y="-18" text-anchor="middle">查单</text></g>
+        <g class="lamp"><rect x="310" y="-40" width="118" height="32" rx="8"/><text x="369" y="-18" text-anchor="middle">安检</text></g>
+        <g class="lamp"><rect x="440" y="-40" width="118" height="32" rx="8"/><text x="499" y="-18" text-anchor="middle">干活</text></g>
+        <g class="lamp"><rect x="570" y="-40" width="118" height="32" rx="8"/><text x="629" y="-18" text-anchor="middle">复核</text></g>
+        <g class="lamp"><rect x="700" y="-40" width="118" height="32" rx="8"/><text x="759" y="-18" text-anchor="middle">记账</text></g>
+      </g>
+
+      <line x1="115" y1="165" x2="225" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="335" y1="165" x2="445" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="555" y1="165" x2="665" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="775" y1="165" x2="885" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+
+      <!-- 服务员 -->
+      <g class="station" id="st-waiter" transform="translate(15,60)">
+        <circle class="halo" cx="50" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 43 48 L 50 54 L 57 48" fill="none" stroke="#2b2724" stroke-width="2"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#2a7f76" stroke="#2b2724" stroke-width="2.5"/>
+          <g>
+            <rect x="72" y="60" width="24" height="12" rx="3" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+            <rect x="72" y="74" width="24" height="12" rx="3" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+            <rect x="72" y="88" width="24" height="12" rx="3" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+          </g>
+        </g>
+        <text class="name" x="55" y="136" text-anchor="middle">服务员</text>
+        <text class="subname" x="55" y="156" text-anchor="middle">Agent（带来一叠领料单）</text>
+      </g>
+
+      <!-- 关卡口（保安） -->
+      <g class="station" id="st-gate" transform="translate(235,60)">
+        <circle class="halo" cx="50" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="28" y="6" width="44" height="9" rx="4" fill="#3d6fd4" stroke="#2b2724" stroke-width="2"/>
+          <rect x="36" y="-2" width="28" height="10" rx="4" fill="#3d6fd4" stroke="#2b2724" stroke-width="2"/>
+          <circle cx="50" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 22 105 L 22 72 Q 22 56 50 56 Q 78 56 78 72 L 78 105" fill="#3d6fd4" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 42 66 L 50 62 L 58 66 L 58 76 Q 50 82 42 76 z" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">关卡口</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">查单 → 保安 beforeToolCall</text>
+      </g>
+
+      <!-- 工位（工人） -->
+      <g class="station" id="st-work" transform="translate(455,60)">
+        <circle class="halo" cx="50" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="50" cy="22" r="11" fill="#c9a227" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="28" y="26" width="44" height="9" rx="4" fill="#c9a227" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="50" cy="36" r="21" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 24 105 L 24 76 Q 24 60 50 60 Q 76 60 76 76 L 76 105" fill="#8a5a2b" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="80" y="76" width="28" height="24" rx="4" fill="#c9a227" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="80" y1="88" x2="108" y2="88" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">工位</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">工人 = 工具本体（execute）</text>
+        <text id="timerText" x="50" y="176" text-anchor="middle">—</text>
+      </g>
+
+      <!-- 复核台（复核员） -->
+      <g class="station" id="st-review" transform="translate(675,60)">
+        <circle class="halo" cx="50" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="46" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="70" cy="58" r="10" fill="none" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="77" y1="65" x2="88" y2="78" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 22 105 L 22 74 Q 22 58 46 58 Q 70 58 70 74 L 70 105" fill="#c9a227" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="16" y="88" width="60" height="10" rx="3" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">复核台</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">复核员 = afterToolCall</text>
+      </g>
+
+      <!-- 记录台（记录员） -->
+      <g class="station" id="st-ledger" transform="translate(895,60)">
+        <circle class="halo" cx="50" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="42" cy="32" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 18 105 L 18 74 Q 18 58 42 58 Q 66 58 66 74 L 66 105" fill="#6b7c93" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="60" y="60" width="34" height="42" rx="4" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="60" y1="60" x2="60" y2="102" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="50" y="136" text-anchor="middle">记录台</text>
+        <text class="subname" x="50" y="156" text-anchor="middle">一人一条 toolResult</text>
+      </g>
+
+      <!-- 传递物 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-56" y="-17" width="112" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="13.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+
+      <!-- 停工印章 -->
+      <g id="stopstamp" opacity="0" transform="translate(560,148) rotate(-10)">
+        <circle r="58"/>
+        <text x="0" y="20" text-anchor="middle">停</text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，看三张领料单各自的命运。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>账本 <small>transcript：每张单子都有下落</small></h2>
+      <ol id="board"><li class="empty">还没有内容。</li></ol>
+      <p class="board-note">注意：3 条 toolResult 不是干完一张钉一张，而是整批过完卡后按单子原顺序统一钉（agent-loop.ts:646–654）。</p>
+    </section>
+    <section class="panel">
+      <h2>关卡广播 <small>event / hook：代码里真实的名字</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：管线入口 <code>agent-loop.ts:518–533</code> · 逐张过卡 <code>:708–779</code> · 执行计时 <code>:824–860</code> · 复核合并 <code>:862–913</code> · 批量规则 <code>:690</code> 与 <code>:488–513</code> · 嵌套调用 <code>:814</code></p>
+</div>
+
+<script>
+  // 包裹落点（与 SVG 坐标一致）
+  const POS = {
+    waiter: { x: 170, y: 150 },
+    gate: { x: 390, y: 150 },
+    work: { x: 610, y: 150 },
+    review: { x: 830, y: 150 },
+    ledger: { x: 945, y: 150 },
+  };
+
+  // 9 步剧本。场景字段（gate/timer/stop）每步都显式声明，
+  // 保证「界面状态 = 已播放步数的函数」，回退时重放即可。
+  const steps = [
+    {
+      from: "waiter", to: "gate", label: "领料单 ×3", gate: -1, timer: "—", stop: false,
+      caption: "主厨的回条这次带了 3 张领料单：读仓库、煮石头、拆承重墙——逐张过关卡（默认并行，除非有单张要求串行）",
+      log: { code: "message_end（assistant · toolCall ×3）", gloss: "一叠单子进入管线（agent-loop.ts:518）" },
+      boardRows: [{ role: "assistant", text: "我需要：读仓库 / 煮石头 / 拆承重墙（toolCall ×3）" }],
+    },
+    {
+      from: "gate", to: "ledger", label: "退单：煮石头", gate: 0, timer: "—", stop: false,
+      caption: "关卡一·查单：工具存在吗？参数合规格吗？「煮石头」——仓库没这个工具，当场记 error，不再往下走",
+      log: { code: "prepareToolCall：存在性 + validateToolArguments（:725–736）", gloss: "「煮石头」→ error「Tool 煮石头 not found」，先攒着" },
+    },
+    {
+      from: "gate", to: "ledger", label: "退单：拆承重墙", gate: 1, timer: "—", stop: false,
+      caption: "关卡二·安检（beforeToolCall）：保安有权拦任何一张单——「拆承重墙」被拦，理由「承重墙禁止拆」写进 error 结果；被拦不是消失，是另一种下落",
+      log: { code: "beforeToolCall → block：true + reason（:754）", gloss: "拦截单记 error 带理由；「读仓库」放行" },
+    },
+    {
+      from: "gate", to: "work", label: "放行：读仓库", gate: 2, timer: "计时中…", stop: false,
+      caption: "关卡三·干活（execute）：工人开工，随时举手报告进度——大厅看到 tool_execution_update，墙上计时器走起",
+      log: { code: "tool_execution_start + tool_execution_update × N", gloss: "execute（id, args, signal, onUpdate）" },
+    },
+    {
+      from: "work", to: "review", label: "完工：读仓库", gate: 3, timer: "217 ms", stop: false,
+      caption: "干完了，耗时记进 durationMs（单调时钟）。关卡四·复核（afterToolCall）：逐栏审结果——内容、详情、错误标记、terminate 都可改，没改的栏原样保留",
+      log: { code: "afterToolCall：逐栏覆盖，无深合并（:862–913）", gloss: "例：把啰嗦原文改写成一行摘要" },
+    },
+    {
+      from: "review", to: "ledger", label: "入账：读仓库", gate: 4, timer: "217 ms", stop: false,
+      caption: "记账：先广播完工（tool_execution_end，按完成顺序），再按单子原顺序钉 3 条 toolResult——成功的在前，两张退单跟后",
+      log: { code: "tool_execution_end ×3 → toolResult ×3（:646–654）", gloss: "完成顺序和单子原顺序是两套顺序（types.ts:40–46）" },
+      boardRows: [
+        { role: "toolResult", text: "读仓库：仓库清单（复核后摘要）——成功" },
+        { role: "toolResult", text: "煮石头：错误——Tool 煮石头 not found" },
+        { role: "toolResult", text: "拆承重墙：错误——承重墙禁止拆（安检拦截）" },
+      ],
+    },
+    {
+      gate: 4, timer: "—", stop: true,
+      caption: "另一天的剧：干到一半你按了「停止」——工人立刻收工，单子记「作废」照样进账本。每张单子必有下落，没有一张会消失（#9986）",
+      log: { code: "signal.aborted → error「Operation aborted」（:716）", gloss: "作废 / 被拦 / 成功，统一格式，统一入账" },
+    },
+    {
+      gate: -1, timer: "—", stop: false,
+      caption: "两条规定：① terminate——整叠每张都标「干完收工」才提前收工，有一张没标就继续；② 回条被截断（stopReason=\"length\"）时整叠作废——参数可能截断但碰巧能 parse，宁可全退让主厨重写",
+      log: { code: "shouldTerminateToolBatch · failToolCallsFromTruncatedMessage", gloss: "批量规则：:690 与 :488–513" },
+    },
+    {
+      gate: -1, timer: "—", stop: false,
+      caption: "彩蛋：工具自己调别的工具（runToolCall）也要过同一道关卡——查单、安检、复核一样不缺，权限不会因为嵌套而被绕过",
+      log: { code: "runToolCall（:814）", gloss: "同一条管线，嵌套调用同样生效" },
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const timerText = document.getElementById("timerText");
+  const stopstamp = document.getElementById("stopstamp");
+  const lamps = Array.from(document.querySelectorAll(".lamp"));
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，看三张领料单各自的命运。";
+  const END_CAPTION = "自测题：一张单子要过哪四道关卡？——查单、安检、干活、复核；任何结局（成功/退单/作废）都记成一条 toolResult，按单子原顺序统一入账。";
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  // 往回找最近一次声明了该字段的步骤；都没声明就用兜底值。
+  // 「任意时刻的画面」只由已播放步数决定，是回退正确性的关键。
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const gate = fieldAt(n, "gate", -1);
+    lamps.forEach((lamp, i) => {
+      lamp.classList.toggle("past", gate > -1 && i < gate);
+      lamp.classList.toggle("active", i === gate);
+    });
+    timerText.textContent = fieldAt(n, "timer", "—");
+    stopstamp.setAttribute("opacity", fieldAt(n, "stop", false) ? "1" : "0");
+  }
+
+  function highlight(name) {
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active");
+    if (name) stationEl(name).classList.add("active");
+  }
+
+  function dimPast(stepIndex) {
+    const touched = steps.slice(0, stepIndex).flatMap(s => [s.from, s.to]).filter(Boolean);
+    const now = steps[stepIndex];
+    const focus = new Set([...touched.slice(-2), now && now.from, now && now.to].filter(Boolean));
+    for (const el of document.querySelectorAll(".station")) {
+      el.classList.toggle("dim", !focus.has(el.id.replace("st-", "")));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from || !step.to) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;   // 最后一步再点一次即回到第一步
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    highlight(step.to || step.from);
+    dimPast(i);
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  // 回退/循环时整体重放：前 n 步的最终画面，不带动画
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有内容。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active", "dim");
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      highlight(last.to || last.from);
+      dimPast(n - 1);
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect(); // 强制回流，让下一次移动恢复过渡动画
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) {
+      applyState(0);
+      playStep(0);
+      return;
+    }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+</script>
+</body>
+</html>

@@ -27,7 +27,7 @@ lessons/01-event-lifecycle/index.html
 |---|---|---|---|---|---|
 | 1 一次点单的旅行 | `lessons/01-event-lifecycle` | 餐厅点单 | 一条 prompt 的完整事件生命周期（agent_start → agent_end） | `agent-loop.ts` `runLoop` 172–330 | 完成 |
 | 2 错误也是一条消息 | `lessons/02-error-as-message` | 主厨从不吼人 | StreamFn 契约：错误编码为 stopReason，不抛异常 | `types.ts` 27–37；`agent-loop.ts` 254–265；`agent.ts` 548–564 | 完成 |
-| 3 一张领料单的关卡 | `lessons/03-tool-pipeline` | 领料要过安检 | 工具管线：prepare → execute → finalize，hook / abort / terminate 在哪介入 | `agent-loop.ts` 518–913 | 计划 |
+| 3 一张领料单的关卡 | `lessons/03-tool-pipeline` | 领料要过安检 | 工具管线：查单 → 安检 → 干活 → 复核，任何结局都记一条 toolResult | `agent-loop.ts` 518–913 | 完成 |
 | 4 谁在管账本 | `lessons/04-stateful-shell` | 大厅经理 | Agent 状态外壳：steering / follow-up 队列、isStreaming 归谁改 | `agent.ts` 151–628 | 计划 |
 | 5 墙上的工具清单 | `lessons/05-transcript-and-proxy` | 菜单贴墙上 | 工具声明为什么放 transcript；StreamFn 走网络（SSE） | `agent-loop.ts` 342–372；`proxy.ts` | 计划 |
 
