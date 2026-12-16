@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工具动手之前 · 单个工具怎么实现（pi 第 9 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（两扇关卡 + 工具柜台 + 找路台 + 工人 + 排队栏杆）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .42; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  .arrow { stroke: #2b2724; stroke-width: 2; fill: none; marker-end: url(#head); }
+  .arrow.dashed { stroke: #d4552f; stroke-dasharray: 7 7; marker-end: url(#headRed); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 7px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 13.5px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.def { background: var(--accent); }
+  .role.prep { background: #3d6fd4; }
+  .role.path { background: #6b5a9c; }
+  .role.abort { background: #b23a2f; }
+  .role.truncate { background: var(--teal); }
+  .role.queue { background: #c9a227; }
+  .role.hook { background: #8a8378; }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>工具动手之前</h1>
+    <p class="sub">第 9 课 · 本轮问题：第 3 课讲的是工具管线的「关卡流程」，那么一个具体工具（读文件、改文件）自己长什么样，动手前后还有谁盯着？——看内置工具与扩展钩子。点「下一步」。</p>
+    <div class="legend">
+      <span>工具柜台 = <b>ToolDefinition</b></span>
+      <span>找路台 = <b>readCandidates · findFile</b></span>
+      <span>工人 = <b>read / edit / write</b></span>
+      <span>排队栏杆 = <b>withFileMutationQueue</b></span>
+      <span>前关卡 = <b>tool_call 钩子</b></span>
+      <span>后关卡 = <b>tool_result 钩子</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -35 1000 400" role="img" aria-label="场景：两扇关卡包住工具柜台，柜台里的工具去查参数，找路台确定文件路径，工人读文件并截断或少写文件，写文件前先在排队栏杆排队">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <path class="arrow" d="M 150 148 L 224 148"/>
+      <path class="arrow" d="M 398 148 L 462 148"/>
+      <path class="arrow" d="M 620 148 L 694 148"/>
+      <path class="arrow dashed" d="M 794 190 L 794 228"/>
+
+      <!-- 两扇关卡 -->
+      <g class="station" id="st-hooks" transform="translate(18,50)">
+        <circle class="halo" cx="68" cy="80" r="72" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="10" y="30" width="26" height="86" rx="6" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="102" y="30" width="26" height="86" rx="6" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <text x="23" y="78" text-anchor="middle" font-size="10" fill="#2b2724" transform="rotate(-90 23 78)">前关卡</text>
+        <text x="115" y="78" text-anchor="middle" font-size="10" fill="#2b2724" transform="rotate(-90 115 78)">后关卡</text>
+        <line x1="36" y1="56" x2="102" y2="56" stroke="#2b2724" stroke-width="2" stroke-dasharray="5 4"/>
+        <text x="69" y="50" text-anchor="middle" font-size="11" fill="#2b2724">一次工具调用</text>
+        <text class="name" x="68" y="142" text-anchor="middle">两扇关卡</text>
+        <text class="subname" x="68" y="160" text-anchor="middle">tool_call / tool_result</text>
+      </g>
+
+      <!-- 工具柜台 -->
+      <g class="station" id="st-def" transform="translate(232,52)">
+        <circle class="halo" cx="78" cy="80" r="74" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="26" width="144" height="86" rx="10" fill="#fff3e4" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="20" y="14" width="116" height="16" rx="5" fill="#d4552f" stroke="#2b2724" stroke-width="2"/>
+        <text x="78" y="62" text-anchor="middle" font-size="12" font-weight="700" fill="#2b2724">read · edit · write</text>
+        <text x="78" y="80" text-anchor="middle" font-size="11" fill="#6b635a">name / description / schema</text>
+        <text x="78" y="96" text-anchor="middle" font-size="11" fill="#6b635a">execute(toolCallId, params…)</text>
+        <text class="name" x="78" y="142" text-anchor="middle">工具柜台</text>
+        <text class="subname" x="78" y="160" text-anchor="middle">ToolDefinition → AgentTool</text>
+      </g>
+
+      <!-- 找路台 -->
+      <g class="station" id="st-path" transform="translate(470,52)">
+        <circle class="halo" cx="74" cy="80" r="72" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="4" y="24" width="140" height="90" rx="10" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 24 44 L 60 58 L 50 84 L 30 76 z" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <path d="M 76 50 Q 100 42 112 60" fill="none" stroke="#d4552f" stroke-width="3" stroke-dasharray="5 4"/>
+        <circle cx="116" cy="66" r="6" fill="#d4552f"/>
+        <text x="74" y="102" text-anchor="middle" font-size="10.5" fill="#6b635a">路径写法 → 真实文件</text>
+        <text class="name" x="74" y="142" text-anchor="middle">找路台</text>
+        <text class="subname" x="74" y="160" text-anchor="middle">readCandidates · findFile</text>
+      </g>
+
+      <!-- 工人 -->
+      <g class="station" id="st-worker" transform="translate(700,52)">
+        <circle class="halo" cx="96" cy="80" r="78" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="24" width="180" height="90" rx="10" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="24" y="40" width="58" height="58" rx="6" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <line x1="36" y1="54" x2="70" y2="54" stroke="#2b2724" stroke-width="2"/>
+        <line x1="36" y1="68" x2="70" y2="68" stroke="#2b2724" stroke-width="2"/>
+        <line x1="36" y1="82" x2="60" y2="82" stroke="#2b2724" stroke-width="2"/>
+        <text x="136" y="62" text-anchor="middle" font-size="11" fill="#2b2724">最多 2000 行</text>
+        <text x="136" y="80" text-anchor="middle" font-size="11" fill="#2b2724">最多 50KB</text>
+        <text x="136" y="98" text-anchor="middle" font-size="11" fill="#2b2724">谁先到算谁</text>
+        <text class="name" x="96" y="142" text-anchor="middle">工人</text>
+        <text class="subname" x="96" y="160" text-anchor="middle">read / edit / write</text>
+      </g>
+
+      <!-- 排队栏杆 -->
+      <g class="station" id="st-queue" transform="translate(700,224)">
+        <circle class="halo" cx="96" cy="48" r="82" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="12" width="180" height="72" rx="10" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 24 60 L 56 36 L 88 60 L 120 36 L 152 60" fill="none" stroke="#c9a227" stroke-width="4"/>
+        <text class="name" x="96" y="42" text-anchor="middle">写文件排队</text>
+        <text class="subname" x="96" y="62" text-anchor="middle">同一个真实路径：一条队</text>
+        <text class="subname" x="96" y="102" text-anchor="middle">withFileMutationQueue(s)</text>
+      </g>
+
+      <!-- 传送包裹 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-70" y="-17" width="140" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，看一次工具调用从登记到动手的旅程。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>工具档案 <small>定义、输入与结果</small></h2>
+      <ol id="board"><li class="empty">还没翻开工具档案。</li></ol>
+      <p class="board-note">模型只给参数；找文件、防溢出、排队、拦截都由工具和外壳负责。</p>
+    </section>
+    <section class="panel">
+      <h2>动作 <small>每一步对应哪个函数</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>packages/coding-agent/src/core/tools/read.ts</code> 的 <code>createReadToolDefinition</code>（232）· <code>tool-definition-wrapper.ts</code> 的 <code>wrapToolDefinition</code>（31）· <code>path-utils.ts</code> 的 <code>readCandidates</code>（42）/ <code>findFile</code>（205）· <code>truncate.ts</code> 的 <code>DEFAULT_MAX_LINES</code> / <code>DEFAULT_MAX_BYTES</code> 与 <code>truncateHead</code>（82）· <code>file-mutation-queue.ts</code> 的 <code>withFileMutationQueue</code>（36）/ <code>withFileMutationQueues</code>（47）· <code>edit.ts</code> 的 <code>withFileMutationQueues</code> 调用（164）· <code>agent-session.ts</code> 的 <code>_installAgentToolHooks</code>（741）· <code>extensions/runner.ts</code> 的 <code>emitToolResult</code>（1203）/ <code>emitToolCall</code>（1262）。</p>
+</div>
+
+<script>
+  const POS = {
+    hooks: { x: 86, y: 148 },
+    def: { x: 310, y: 148 },
+    path: { x: 544, y: 148 },
+    worker: { x: 800, y: 148 },
+    queue: { x: 800, y: 262 },
+  };
+
+  const steps = [
+    {
+      from: "hooks", to: "def", label: "ToolDefinition",
+      caption: "工具不是魔法函数：每个内置工具是一份 ToolDefinition——name、description、parameters（JSON Schema）、outputSchema、constrainedSampling、execute，还有给系统提示词用的 snippet 和 guidelines。模型看描述决定何时点它",
+      log: { code: "createReadToolDefinition（read.ts:232）", gloss: "read / edit / write / bash 等都按这个形状定义；参数模式用 TypeBox 写" },
+      boardRows: [{ role: "def", text: "ToolDefinition { name, description, parameters, outputSchema, execute… }" }],
+      focus: "def",
+    },
+    {
+      from: "def", to: "def", label: "包成 AgentTool",
+      caption: "包装一下交给核心：wrapToolDefinition 把 ToolDefinition 包成 agent 循环认识的 AgentTool；execute 多带一个 ctx 参数（扩展上下文），其余 name、label、description、parameters 原样透传。核心只认识 AgentTool，不认识 CLI 的扩展细节",
+      log: { code: "wrapToolDefinition（tool-definition-wrapper.ts:31）", gloss: "createReadTool 就是 createReadToolDefinition 再 wrap 一下（read.ts:369）" },
+      boardRows: [{ role: "def", text: "wrapToolDefinition → AgentTool { name, label, description, parameters, execute }" }],
+      focus: "def",
+    },
+    {
+      from: "def", to: "path", label: "校验过的 params",
+      caption: "模型给的参数不可信：进入 execute 前先按 schema 校验，得到带类型的 params。某些工具用 prepareArguments 兼容旧形状（比如 edit 把单条 oldText/newText 改写成 edits[]），再交给正常的执行逻辑",
+      log: { code: "readSchema：{ path, offset?, limit? } · editSchema：{ path, edits[] }", gloss: "prepareArguments 只做形状兼容；之后的逻辑仍然吃标准参数" },
+      boardRows: [
+        { role: "prep", text: "read 参数：{ path: string, offset?: number, limit?: number }" },
+        { role: "prep", text: "edit 参数：{ path, edits: [{ oldText, newText }] }（互不重叠）" },
+      ],
+      focus: "path",
+    },
+    {
+      from: "def", to: "path", label: "readCandidates → findFile",
+      caption: "先找文件：readCandidates(path, cwd) 把模型写的路径展开成按顺序尝试的候选写法（包括 macOS 名字常见的 NFD 分解、窄不换行空格、弯引号，甚至 file:// URL）；findFile 逐个探测，选第一个存在且可访问的，失败时报告「在哪个写法上出了什么错」",
+      log: { code: "readCandidates（path-utils.ts:42）· findFile（:205）", gloss: "候选按「原样写法优先」排序；ENOENT 算不存在，其他错误直接抛出" },
+      boardRows: [{ role: "path", text: "候选写法：原样 → UNICODE 空格变普通 → NFD 分解 → 弯引号…，取第一个存在且可读的" }],
+      focus: "path",
+    },
+    {
+      from: "path", to: "worker", label: "signal 检查",
+      caption: "动手前先看取消信号：read 的 execute 一开始就检查 signal?.aborted，已取消就拒绝「Operation aborted」；随后在读取过程中挂 abort 监听，异步步骤结束后也再检查一次 aborted，保证取消后不再白干活、也不会把结果当成成功返回",
+      log: { code: "read.ts:255 的 Promise 内 signal 检查与 onAbort", gloss: "工具也是可取消的；取消用拒绝（错误结果）表达，不留下悬空 Promise" },
+      boardRows: [{ role: "abort", text: "signal.aborted → reject(new Error(\"Operation aborted\"))；异步后再次检查 aborted" }],
+      focus: "worker",
+    },
+    {
+      from: "worker", to: "worker", label: "truncateHead",
+      caption: "大文件不整本塞给模型：truncateHead 同时受两个上限约束——默认最多 2000 行、最多 50KB 字节，谁先到算谁，而且不返回半行。被截断时 read 在输出末尾加上「Showing lines X–Y… Use offset=N to continue.」，让模型能自己接着读",
+      log: { code: "truncateHead（truncate.ts:82）· DEFAULT_MAX_LINES 2000 · DEFAULT_MAX_BYTES 50KB", gloss: "首行就超字节限制时给出 bash sed/head 兜底提示；用户传的 limit 先于截断生效" },
+      boardRows: [{ role: "truncate", text: "truncateHead：行数 2000 / 字节 50KB 取先到的；附 offset 续读提示" }],
+      focus: "worker",
+    },
+    {
+      from: "worker", to: "queue", label: "withFileMutationQueue",
+      caption: "写文件要排队：两个工具调用同时改同一个文件会互相覆盖。withFileMutationQueue 按文件的真实路径维护队列，同一文件的修改串行执行，不同文件仍然并行；write 直接用单路径版本，edit 因为可能按候选写法选文件，用 withFileMutationQueues 把所有可能路径都排上",
+      log: { code: "withFileMutationQueue（file-mutation-queue.ts:36）· withFileMutationQueues（:47）", gloss: "键取 realpath + 平台大小写规则：符号链接、大小写、不同写法指向同一文件也是同一队" },
+      boardRows: [{ role: "queue", text: "同一个真实路径 → 一条串行队列；不同路径 → 并行" }],
+      focus: "queue",
+    },
+    {
+      from: "queue", to: "worker", label: "精确替换",
+      caption: "edit 在队列里做精确替换：模型给出多组 oldText/newText，全部对照原始文件内容匹配、不能重叠；工具读出 buffer、应用替换、写回，结果里带 diff 和标准 patch 作为 details。write 同样在队列里创建目录并写文件",
+      log: { code: "edit.ts:164 withFileMutationQueues(...) · EditToolDetails { diff, patch }", gloss: "改的是原始文本的一次性匹配，不是逐条改完再匹配；操作都在队列回调里完成" },
+      boardRows: [{ role: "queue", text: "edit：对照原文件匹配全部 edits → 写回 → 返回 diff / patch" }],
+      focus: "worker",
+    },
+    {
+      from: "worker", to: "hooks", label: "tool_call / tool_result",
+      caption: "两扇关卡兜底：AgentSession 把 agent 的 beforeToolCall / afterToolCall 接到扩展钩子——调用前跑 tool_call 处理器，可改 input（原地修改）或返回 block 直接拦下；调用后跑 tool_result 处理器，可替换 content、details、isError、usage。没有任何处理器时快速返回 undefined，不添开销。最终结果是 { content, details, structuredContent? }，交给第 3 课的管线记成 toolResult。自测：模型只负责给参数，谁负责找文件、截断、排队、拦截？→ 工具实现和外壳钩子",
+      log: { code: "agent-session.ts:741 _installAgentToolHooks · runner.ts:1203 / :1262", gloss: "tool_call 拦截先于执行；tool_result 修改在图片归一化之前；结构化结果可被钩子一并替换或丢弃" },
+      boardRows: [{ role: "hook", text: "beforeToolCall → tool_call（可改 input / block）· afterToolCall → tool_result（可改 content / isError / usage）" }],
+      focus: "hooks",
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，看一次工具调用从登记到动手的旅程。";
+  const END_CAPTION = "自测：一个工具由什么组成？→ ToolDefinition（名字、描述、schema、execute）再包成 AgentTool；模型给的参数怎么安全落地？→ schema 校验 + 原样路径候选查找 + 取消检查 + 截断 + 同文件排队；谁能拦在工具前后？→ tool_call 与 tool_result 扩展钩子。";
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = n > 0 ? fieldAt(n, "focus", "") : "";
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", name === focus);
+      el.classList.toggle("dim", n > 0 && name !== focus);
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没翻开工具档案。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>

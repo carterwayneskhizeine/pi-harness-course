@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一本能倒带的流水账 · 会话持久化（pi 第 7 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（对话现场 + 记账员 + JSONL 账本 + 分支树）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .42; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  .arrow { stroke: #2b2724; stroke-width: 2; fill: none; marker-end: url(#head); }
+  .arrow.dashed { stroke: #d4552f; stroke-dasharray: 7 7; marker-end: url(#headRed); }
+  .tree-node rect { fill: #fff9e8; stroke: #2b2724; stroke-width: 1.8; transition: fill .25s; }
+  .tree-node text { font-size: 10.5px; font-weight: 700; fill: var(--ink); }
+  .tree-node.active rect { fill: #f6c9b8; }
+  .leaf-dot { transition: transform .4s ease; }
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 7px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 13.5px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.header { background: #8a8378; }
+  .role.message { background: var(--accent); }
+  .role.meta { background: #3d6fd4; }
+  .role.branch { background: #6b5a9c; }
+  .role.compaction { background: var(--teal); }
+  .role.leaf { background: #c9a227; }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>一本能倒带的流水账</h1>
+    <p class="sub">第 7 课 · 本轮问题：对话历史存成什么，才能随时恢复、回到任意一步、再长出新的分支？——看 SessionManager 的追加式 JSONL 账本。点「下一步」。</p>
+    <div class="legend">
+      <span>现场 = <b>AgentSession 对话</b></span>
+      <span>记账员 = <b>SessionManager</b></span>
+      <span>账本 = <b>JSONL 文件</b></span>
+      <span>指针 = <b>leafId</b></span>
+      <span>树 = <b>id + parentId</b></span>
+      <span>恢复 = <b>open · _buildIndex</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -30 1000 400" role="img" aria-label="场景：对话现场把条目交给记账员 SessionManager，记账员写进 JSONL 账本；账本条目用 id 和 parentId 连成一棵树，leafId 指向当前位置">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <path class="arrow" d="M 158 150 L 232 150"/>
+      <path class="arrow" d="M 414 150 L 482 150"/>
+      <path class="arrow dashed" d="M 414 186 Q 600 236 746 178"/>
+
+      <!-- 对话现场 -->
+      <g class="station" id="st-chat" transform="translate(18,62)">
+        <circle class="halo" cx="70" cy="70" r="66" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="20" y="28" width="86" height="34" rx="12" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 34 62 L 30 76 L 46 62" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="44" y="76" width="86" height="34" rx="12" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 104 110 L 110 124 L 92 110" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <text x="63" y="49" text-anchor="middle" font-size="11" fill="#2b2724">你说</text>
+        <text x="87" y="97" text-anchor="middle" font-size="11" fill="#2b2724">Agent 回</text>
+        <text class="name" x="70" y="142" text-anchor="middle">对话现场</text>
+        <text class="subname" x="70" y="160" text-anchor="middle">AgentSession</text>
+      </g>
+
+      <!-- 记账员 SessionManager -->
+      <g class="station" id="st-clerk" transform="translate(238,52)">
+        <circle class="halo" cx="88" cy="82" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="8" y="62" width="160" height="58" rx="9" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="8" y1="84" x2="168" y2="84" stroke="#2b2724" stroke-width="2"/>
+        <circle cx="64" cy="30" r="18" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 36 62 Q 36 48 64 48 Q 92 48 92 62" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="92" y1="20" x2="118" y2="6" stroke="#2b2724" stroke-width="3"/>
+        <path d="M 116 8 L 132 -2 L 128 12 z" fill="#d4552f" stroke="#2b2724" stroke-width="1.5"/>
+        <text class="name" x="88" y="148" text-anchor="middle">记账员</text>
+        <text class="subname" x="88" y="166" text-anchor="middle">SessionManager</text>
+      </g>
+
+      <!-- JSONL 账本 -->
+      <g class="station" id="st-ledger" transform="translate(492,44)">
+        <circle class="halo" cx="104" cy="90" r="82" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="8" y="14" width="192" height="126" rx="10" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="26" y="30" width="120" height="12" rx="4" fill="#8a8378" stroke="#2b2724" stroke-width="1.8"/>
+        <rect x="26" y="52" width="156" height="10" rx="4" fill="#fff" stroke="#e0d5b8" stroke-width="1.5"/>
+        <rect x="26" y="72" width="136" height="10" rx="4" fill="#fff" stroke="#e0d5b8" stroke-width="1.5"/>
+        <rect x="26" y="92" width="148" height="10" rx="4" fill="#fff" stroke="#e0d5b8" stroke-width="1.5"/>
+        <rect x="26" y="112" width="104" height="10" rx="4" fill="#fff" stroke="#e0d5b8" stroke-width="1.5"/>
+        <text x="154" y="35" text-anchor="middle" font-size="10" fill="#6b635a">header</text>
+        <text x="112" y="130" text-anchor="middle" font-size="10" fill="#6b635a">每行一条 entry，只追加</text>
+        <text class="name" x="104" y="164" text-anchor="middle">JSONL 账本</text>
+        <text class="subname" x="104" y="182" text-anchor="middle">~/.pi/agent/sessions/…jsonl</text>
+      </g>
+
+      <!-- 分支树 -->
+      <g class="station" id="st-tree" transform="translate(748,34)">
+        <circle class="halo" cx="112" cy="100" r="94" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <line x1="40" y1="100" x2="86" y2="58" stroke="#2b2724" stroke-width="2"/>
+        <line x1="40" y1="100" x2="86" y2="142" stroke="#2b2724" stroke-width="2"/>
+        <line x1="86" y1="58" x2="142" y2="34" stroke="#2b2724" stroke-width="2"/>
+        <line x1="86" y1="58" x2="142" y2="82" stroke="#2b2724" stroke-width="2"/>
+        <line x1="86" y1="142" x2="142" y2="166" stroke="#2b2724" stroke-width="2"/>
+        <g class="tree-node" id="node-root"><rect x="18" y="88" width="44" height="24" rx="6"/><text x="40" y="104" text-anchor="middle">root</text></g>
+        <g class="tree-node" id="node-A"><rect x="64" y="46" width="44" height="24" rx="6"/><text x="86" y="62" text-anchor="middle">A</text></g>
+        <g class="tree-node" id="node-B"><rect x="64" y="130" width="44" height="24" rx="6"/><text x="86" y="146" text-anchor="middle">B</text></g>
+        <g class="tree-node" id="node-A2"><rect x="120" y="22" width="44" height="24" rx="6"/><text x="142" y="38" text-anchor="middle">A2</text></g>
+        <g class="tree-node" id="node-A3"><rect x="120" y="70" width="44" height="24" rx="6"/><text x="142" y="86" text-anchor="middle">A3</text></g>
+        <g class="tree-node" id="node-B1"><rect x="120" y="154" width="44" height="24" rx="6"/><text x="142" y="170" text-anchor="middle">B1</text></g>
+        <g id="leafMarker" class="leaf-dot">
+          <circle cx="0" cy="0" r="20" fill="none" stroke="#d4552f" stroke-width="3" stroke-dasharray="5 4"/>
+          <text x="26" y="4" font-size="10.5" fill="#d4552f" font-weight="700">leafId</text>
+        </g>
+        <text class="name" x="112" y="214" text-anchor="middle">分支树</text>
+        <text class="subname" x="112" y="232" text-anchor="middle">id + parentId，旧节点不改</text>
+      </g>
+
+      <!-- 传送包裹 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-72" y="-17" width="144" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，跟着一条消息走进账本。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>账本页面 <small>JSONL：每行一条记录</small></h2>
+      <ol id="board"><li class="empty">账本还是空的。</li></ol>
+      <p class="board-note">文件只追加、不回头改；当前位置由 leafId 记住。</p>
+    </section>
+    <section class="panel">
+      <h2>记账动作 <small>每一步对应哪个函数</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>packages/coding-agent/src/core/session-manager.ts</code> 的 <code>SessionHeader</code>（43）/ <code>SessionEntry</code> 联合类型（183）/ <code>SessionManager.create</code>（1805）/ <code>open</code>（1816）/ <code>appendMessage</code>（1247）/ <code>_appendEntry</code>（1222）/ <code>_persist</code>（1203）/ <code>branch</code>（1629）/ <code>buildSessionPath</code>（390）/ <code>buildContextEntries</code>（476）。</p>
+</div>
+
+<script>
+  const POS = {
+    chat: { x: 88, y: 150 },
+    clerk: { x: 326, y: 150 },
+    ledger: { x: 596, y: 150 },
+    tree: { x: 860, y: 160 },
+  };
+  const LEAF_DOT = { "root": [40, 122], "A": [86, 80], "B": [86, 164], "A2": [142, 56], "A3": [142, 104], "B1": [142, 188] };
+  const LEAF_TEXT = { "root": 104, "A": 62, "B": 146, "A2": 38, "A3": 86, "B1": 170 };
+
+  const steps = [
+    {
+      from: "chat", to: "clerk", label: "create / open",
+      caption: "记账员上场：SessionManager 负责一个会话文件里的全部记录。create 开新账，open 打开旧账，continueRecent 接着最近一次聊——上层只跟它说话，不直接碰文件",
+      log: { code: "SessionManager.create / open（:1805 / :1816）", gloss: "构造时创建新会话或载入已有文件；每条记录有 id、parentId" },
+      boardRows: [{ role: "header", text: "SessionHeader { type: \"session\", version: 3, id, cwd… }" }],
+      focus: "clerk", leaf: "A3",
+    },
+    {
+      from: "chat", to: "clerk", label: "appendMessage",
+      caption: "每说一句就追加：appendMessage 造一条 SessionMessageEntry——type 是 message，带上 id、parentId、timestamp 和 message——然后交给 _appendEntry",
+      log: { code: "appendMessage → SessionMessageEntry（:1247）", gloss: "parentId 等于当前的 leafId；追加后 leafId 移到这条新记录" },
+      boardRows: [{ role: "message", text: "message · 用户：帮我读一下 read.ts" }, { role: "message", text: "message · assistant：好，我调用 read" }],
+      focus: "clerk", leaf: "A2",
+    },
+    {
+      from: "clerk", to: "ledger", label: "appendFileSync",
+      caption: "账本格式是 JSONL：第一行是 session 头，之后每行一条 entry。_persist 第一次写时创建文件并写完整头部，此后每次只 appendFileSync 一行——不动前面任何一页",
+      log: { code: "_persist → appendFileSync（:1203）", gloss: "只有出现过 user / assistant 消息才真正建文件，空会话不留文件" },
+      boardRows: [{ role: "message", text: "message · toolResult：read.ts 的内容" }],
+      focus: "ledger", leaf: "A2",
+    },
+    {
+      from: "ledger", to: "tree", label: "parentId 连线",
+      caption: "它是树，不是列表：每条 entry 的 parentId 指向它前面那条，leafId 指向你现在站的位置。buildSessionPath 从 leaf 沿 parentId 一路走到根，再反转，就是当前对话路径",
+      log: { code: "buildSessionPath（:390）· leafId", gloss: "leaf 默认取最后一条；也可以指定别的 leafId 看另一条路径" },
+      boardRows: [{ role: "leaf", text: "leafId 指向最新 entry；parentId 把它接回上一页" }],
+      focus: "tree", leaf: "A2", treeActive: ["root", "A", "A2"],
+    },
+    {
+      from: "clerk", to: "ledger", label: "更多 entry 类型",
+      caption: "账本不只记消息：SessionEntry 是个联合类型——message、model_change、thinking_level_change、usage、compaction、branch_summary、context_edit、custom、custom_message、label、session_info。模型的切换、压缩摘要、扩展状态都能靠账本重放",
+      log: { code: "SessionEntry 联合类型（:183）", gloss: "条目都继承 { type, id, parentId, timestamp }（:57）" },
+      boardRows: [
+        { role: "meta", text: "model_change · 切到 provider / modelId" },
+        { role: "compaction", text: "compaction · 摘要 + firstKeptEntryId + tokensBefore" },
+      ],
+      focus: "ledger", leaf: "A2", treeActive: ["root", "A", "A2"],
+    },
+    {
+      from: "clerk", to: "ledger", label: "loadEntriesFromFile",
+      caption: "恢复：open 读取文件、逐行解析，_buildIndex 重建 byId 索引和 leafId。旧版本文件会按 CURRENT_SESSION_VERSION = 3 迁移；解析坏行不会炸掉整个会话，会跳过它",
+      log: { code: "_buildIndex（:1125）· migrateSessionEntries（:350）", gloss: "byId 让任意 id 一秒找到对应页；leafId 取最后一条有效 entry" },
+      boardRows: [{ role: "meta", text: "重开文件：逐行 parse → byId 重建 → leafId 指向末条" }],
+      focus: "clerk", leaf: "A2", treeActive: ["root", "A", "A2"],
+    },
+    {
+      from: "clerk", to: "tree", label: "branch(id)",
+      caption: "倒带与分支：branch(branchFromId) 只把 leafId 挪到某个旧节点，不改也不删任何历史。下一次 append 就自然长成那个节点的孩子，形成新分支；createBranchedSession 还能把一条路径单独导出成新文件",
+      log: { code: "branch（:1629）· resetLeaf（:1641）· createBranchedSession（:1682）", gloss: "分支就是「换一个父节点继续写」，追加式账本天然支持" },
+      boardRows: [{ role: "branch", text: "branch(\"B\") → 新记录成为 B 的孩子 B1" }],
+      focus: "tree", leaf: "B1", treeActive: ["root", "B", "B1"],
+    },
+    {
+      from: "clerk", to: "ledger", label: "写失败回滚",
+      caption: "写失败也不留歪账：_appendEntry 先更新内存再把新页写盘；如果磁盘写失败，catch 会把内存里的这条弹掉、删掉 byId、把 leafId 恢复到之前——保证内存里的父指针和文件永远一致",
+      log: { code: "_appendEntry 的 catch 回滚（:1222）", gloss: "没写进去的记录绝不能变成后面记录的父亲，否则文件里就有悬空 parentId" },
+      boardRows: [{ role: "meta", text: "写失败 → 内存弹出、byId 删除、leafId 还原" }],
+      focus: "clerk", leaf: "B1", treeActive: ["root", "B", "B1"],
+    },
+    {
+      from: "ledger", to: "tree", label: "buildContextEntries",
+      caption: "读的时候也懂压缩：buildContextEntries 沿当前路径找到最新的 compaction，把上下文变成「那条摘要 + 从 firstKeptEntryId 起保留的条目 + 它之后的条目」，更早的页不在给模型的消息里，但仍在文件里。自测：为什么追加式账本能倒带、能分支、还能恢复？→ 历史从不改写，位置是指针，路径靠父指针重算",
+      log: { code: "buildContextEntries（:476）· sessionEntryToContextMessages（:439）", gloss: "compaction 摘要投影为一条 compactionSummary 消息；branch_summary 也投影进上下文" },
+      boardRows: [{ role: "compaction", text: "上下文 = 最新 compaction 摘要 + 从 firstKeptEntryId 起保留的条目 + 之后的条目" }],
+      focus: "tree", leaf: "B1", treeActive: ["root", "B", "B1"],
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const leafMarker = document.getElementById("leafMarker");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，跟着一条消息走进账本。";
+  const END_CAPTION = "自测：为什么会话存成追加式 JSONL + id/parentId 树？→ 历史永不改写，所以能任意恢复；当前位置只是一个 leafId 指针，所以能倒带和分支；路径每次沿 parentId 走一遍就能重算。";
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = n > 0 ? fieldAt(n, "focus", "") : "";
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", name === focus);
+      el.classList.toggle("dim", n > 0 && name !== focus);
+    }
+    const leaf = fieldAt(n, "leaf", "A3");
+    const [x, y] = LEAF_DOT[leaf];
+    leafMarker.setAttribute("transform", `translate(${x},${y})`);
+    const activePath = fieldAt(n, "treeActive", [leaf]);
+    for (const id of ["root", "A", "B", "A2", "A3", "B1"]) {
+      document.getElementById("node-" + id).classList.toggle("active", activePath.includes(id));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">账本还是空的。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>

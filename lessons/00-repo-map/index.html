@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>十五万行先看哪 · 仓库地图（pi 第 0 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（商场导览图）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .32; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  .count { font-size: 13px; font-weight: 700; fill: var(--accent); }
+  .mall { fill: #f3ede2; stroke: #2b2724; stroke-width: 2.5; }
+  .route { fill: none; stroke: #2a7f76; stroke-width: 3; stroke-dasharray: 9 8; opacity: .75; }
+
+  #modules { list-style: none; padding: 0; margin: 0; }
+  #modules li {
+    display: grid;
+    grid-template-columns: 118px 1fr auto;
+    gap: 10px;
+    align-items: baseline;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    transition: opacity .25s, border-color .25s;
+  }
+  #modules li.active { border-color: var(--accent); box-shadow: 2px 2px 0 #f0c9b8; }
+  #modules li.dim { opacity: .4; }
+  #modules .mname { font-weight: 700; }
+  #modules .mdesc { color: var(--muted); }
+  #modules .mcount { color: var(--accent); font-weight: 700; white-space: nowrap; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>十五万行先看哪</h1>
+    <p class="sub">第 0 课 · 本轮问题：pi 一共有 15.6 万行有效代码，哪些是 Agent 核心，哪些其实可以先跳过？——先拿一张商场导览图。点「下一步」。</p>
+    <div class="legend">
+      <span>核心 = <b>agent（1,493 行）</b></span>
+      <span>模型接入 = <b>ai（18,629 行）</b></span>
+      <span>产品层 = <b>coding-agent（53,969 行）</b></span>
+      <span>基础设施 = <b>durable · chord</b></span>
+      <span>界面 = <b>tui（13,792 行）</b></span>
+      <span>路线 = <b>agent → ai → coding-agent</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -20 1000 400" role="img" aria-label="商场导览图：七个模块像七家店，agent 最小，coding-agent 最大，一条虚线路线从 agent 经过 ai 到 coding-agent">
+      <rect class="mall" x="8" y="8" width="984" height="356" rx="22"/>
+      <text class="subname" x="30" y="34">pi 源码商场 · 有效代码行按 WhiteNote 统计帖（main@d448c51）</text>
+      <path class="route" d="M 95 132 Q 160 92 310 112 Q 460 135 595 118 Q 700 100 790 280"/>
+
+      <!-- agent -->
+      <g class="station" id="st-agent" transform="translate(28,68)">
+        <circle class="halo" cx="70" cy="58" r="62" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="16" y="30" width="108" height="58" rx="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="30" y="16" width="80" height="14" rx="5" fill="#d4552f" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="70" y="66" text-anchor="middle">agent</text>
+        <text class="count" x="70" y="112" text-anchor="middle">1,493</text>
+        <text class="subname" x="70" y="128" text-anchor="middle">核心机制</text>
+      </g>
+
+      <!-- ai -->
+      <g class="station" id="st-ai" transform="translate(160,50)">
+        <circle class="halo" cx="95" cy="68" r="70" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="10" y="24" width="170" height="86" rx="10" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="28" y="10" width="134" height="16" rx="5" fill="#2a7f76" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="95" y="70" text-anchor="middle">ai</text>
+        <text class="count" x="95" y="134" text-anchor="middle">18,629</text>
+        <text class="subname" x="95" y="150" text-anchor="middle">模型接入层</text>
+      </g>
+
+      <!-- coding-agent -->
+      <g class="station" id="st-coding" transform="translate(360,28)">
+        <circle class="halo" cx="120" cy="86" r="88" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="8" y="22" width="224" height="128" rx="12" fill="#fff3e4" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="28" y="8" width="184" height="18" rx="6" fill="#d4552f" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="120" y="78" text-anchor="middle">coding-agent</text>
+        <text class="count" x="120" y="122" text-anchor="middle">53,969</text>
+        <text class="subname" x="120" y="140" text-anchor="middle">CLI / SDK</text>
+      </g>
+
+      <!-- chord -->
+      <g class="station" id="st-chord" transform="translate(600,36)">
+        <circle class="halo" cx="96" cy="78" r="78" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="20" width="180" height="112" rx="12" fill="#efe9f7" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="24" y="8" width="144" height="16" rx="5" fill="#6b5a9c" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="96" y="70" text-anchor="middle">chord</text>
+        <text class="count" x="96" y="118" text-anchor="middle">33,758</text>
+        <text class="subname" x="96" y="134" text-anchor="middle">插件 / 状态 / 通信</text>
+      </g>
+
+      <!-- durable -->
+      <g class="station" id="st-durable" transform="translate(804,48)">
+        <circle class="halo" cx="82" cy="72" r="70" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="20" width="152" height="98" rx="12" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="24" y="8" width="116" height="16" rx="5" fill="#c9a227" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="82" y="68" text-anchor="middle">durable</text>
+        <text class="count" x="82" y="110" text-anchor="middle">20,331</text>
+        <text class="subname" x="82" y="126" text-anchor="middle">持久化运行时</text>
+      </g>
+
+      <!-- tui -->
+      <g class="station" id="st-tui" transform="translate(160,214)">
+        <circle class="halo" cx="98" cy="62" r="72" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="10" y="18" width="176" height="82" rx="10" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="28" y="6" width="140" height="14" rx="5" fill="#2a7f76" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="98" y="58" text-anchor="middle">tui</text>
+        <text class="count" x="98" y="118" text-anchor="middle">13,792</text>
+        <text class="subname" x="98" y="134" text-anchor="middle">终端界面（差分渲染）</text>
+      </g>
+
+      <!-- others -->
+      <g class="station" id="st-others" transform="translate(420,226)">
+        <circle class="halo" cx="108" cy="58" r="78" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="8" y="16" width="200" height="82" rx="10" fill="#f3ede2" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="28" y="4" width="160" height="14" rx="5" fill="#8a8378" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="108" y="54" text-anchor="middle">env · mcp · schema…</text>
+        <text class="count" x="108" y="116" text-anchor="middle">14,094</text>
+        <text class="subname" x="108" y="132" text-anchor="middle">MCP / Schema / 环境 / 遥测等</text>
+      </g>
+
+      <!-- reading route flag -->
+      <g id="flag" transform="translate(820,250)">
+        <line x1="0" y1="0" x2="0" y2="66" stroke="#2b2724" stroke-width="3"/>
+        <path d="M 0 4 L 92 4 L 80 20 L 92 36 L 0 36 z" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <text x="46" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#2b2724">先走这条线</text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，先看整张地图，再一站一站逛。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>楼层表 <small>七个模块各有多少行</small></h2>
+      <ul id="modules">
+        <li data-m="agent"><span class="mname">agent</span><span class="mdesc">Agent 核心：循环、事件、工具管线、状态外壳</span><span class="mcount">1,493</span></li>
+        <li data-m="ai"><span class="mname">ai</span><span class="mdesc">模型接入层：统一 LLM API、provider、SSE、重试</span><span class="mcount">18,629</span></li>
+        <li data-m="coding"><span class="mname">coding-agent</span><span class="mdesc">编程 CLI / SDK：会话、工具、压缩、扩展</span><span class="mcount">53,969</span></li>
+        <li data-m="durable"><span class="mname">durable</span><span class="mdesc">持久化运行时：对话、任务、文档</span><span class="mcount">20,331</span></li>
+        <li data-m="chord"><span class="mname">chord</span><span class="mdesc">对象运行时：插件、状态、跨进程通信</span><span class="mcount">33,758</span></li>
+        <li data-m="tui"><span class="mname">tui</span><span class="mdesc">终端界面：组件树与差分渲染</span><span class="mcount">13,792</span></li>
+        <li data-m="others"><span class="mname">其他</span><span class="mdesc">MCP、Schema、环境、遥测、codemode 等</span><span class="mcount">14,094</span></li>
+      </ul>
+      <p class="board-note">合计 156,066 行有效代码（不含注释、测试、文档、第三方与生成代码）。</p>
+    </section>
+    <section class="panel">
+      <h2>导览员 <small>走到哪一站，听哪一句</small></h2>
+      <ul id="log"><li class="empty">还没出发。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页数据来自 WhiteNote 统计帖 <code>share/cmw5g2uit0030bbkmb1otq8se</code>（<code>main@d448c51</code> 的有效代码行）；模块职责对照各包 <code>packages/*/package.json</code> 的 description。本课不引用具体行号，只画阅读路线：先 <code>agent</code>，再 <code>ai</code>，最后 <code>coding-agent</code> 的会话与 SDK 部分，不必一开始通读全仓。</p>
+</div>
+
+<script>
+  const steps = [
+    {
+      focus: ["agent", "ai", "coding", "durable", "chord", "tui", "others"],
+      caption: "先看导览图：15.6 万行有效代码（不含注释、测试、文档、生成代码），分在七个模块里。我们不是要全逛完，而是先找到 harness 核心在哪",
+      log: { code: "有效代码行合计 156,066", gloss: "七个模块，约 15.6 万行；先找核心，不按代码量平均用力" },
+      flag: false,
+    },
+    {
+      focus: ["agent"],
+      caption: "最小的店：Agent 核心 agent 只有 1,493 行。真正的循环机制都在这里——agent-loop.ts 和 agent.ts。第 1–5 课已经把这家店逛完了",
+      log: { code: "agent · 1,493 行", gloss: "agent-loop.ts · agent.ts · types.ts · proxy.ts" },
+      flag: false,
+    },
+    {
+      focus: ["ai"],
+      caption: "隔壁的翻译店：模型接入层 ai 约 1.86 万行。各家 provider 怎么流式传话、半截工具参数怎么拼、哪些错误值得重试，都在这里——第 6 课会进去看",
+      log: { code: "ai · 18,629 行", gloss: "统一 LLM API · providers · SSE · 流式工具参数 · 重试" },
+      flag: false,
+    },
+    {
+      focus: ["coding"],
+      caption: "最大的一栋：编程 CLI／SDK coding-agent 约 5.4 万行。它把 agent 和 ai 组装成真正的产品：会话、工具、上下文压缩、扩展、各种交互模式。我们只读会话与 SDK 的核心部分",
+      log: { code: "coding-agent · 53,969 行", gloss: "AgentSession · tools · compaction · session-manager · SDK" },
+      flag: false,
+    },
+    {
+      focus: ["durable", "chord"],
+      caption: "另外两栋是度假村：durable（约 2 万行，持久化运行时）和 chord（约 3.4 万行，插件／状态／通信底层）。它们服务应用基础设施，不是理解 Agent 循环的必经之路，先跳过",
+      log: { code: "durable 20,331 · chord 33,758", gloss: "持久化对话／任务／文档运行时 · 对象运行时与插件" },
+      flag: false,
+    },
+    {
+      focus: ["tui"],
+      caption: "传菜屏这栋：终端界面 tui 约 1.38 万行。它只做一件事——把事件投影成终端文字，并按差分重绘。等学完事件流再来看它，会特别顺（第 10 课可选）",
+      log: { code: "tui · 13,792 行", gloss: "Component.render · TuiMainScreen · 差分重绘" },
+      flag: false,
+    },
+    {
+      focus: ["others"],
+      caption: "剩下的仓库和仓库之间：MCP、Schema、环境、遥测等约 1.4 万行。需要哪块再单独查，不用先读",
+      log: { code: "env · mcp · schema · telemetry · codemode…", gloss: "MCP、Schema、环境、遥测等合计 14,094 行" },
+      flag: false,
+    },
+    {
+      focus: ["agent", "ai", "coding"],
+      caption: "起点数据给出的建议路线：agent → ai → coding-agent 的会话与 SDK 部分。先研究核心、通过 SDK 二次开发比较可控；整套 fork 后长期维护，就是十几万行级别的工程",
+      log: { code: "推荐路线：agent → ai → coding-agent", gloss: "先核心，再边界，最后会话与产品层" },
+      flag: true,
+    },
+    {
+      focus: ["agent", "ai", "coding", "durable", "chord", "tui", "others"],
+      caption: "本套课件就按这条路线排：第 1–5 课在 agent；第 6 课进 ai；第 7–9 课进 coding-agent 的会话、压缩和工具；第 10 课可选看 tui。自测：为什么只看代码量会迷路？→ 核心只有 1,493 行，真正的复杂度在边界和产品层",
+      log: { code: "课件路线：0 地图 → 1–5 agent → 6 ai → 7–9 会话 → 10 tui", gloss: "详细计划见 README 后续课程与 WhiteNote 续课计划帖" },
+      flag: true,
+    },
+  ];
+
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const moduleItems = [...document.querySelectorAll("#modules li")];
+  const flag = document.getElementById("flag");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，先看整张地图，再一站一站逛。";
+  const END_CAPTION = "自测：为什么只看代码量会迷路？→ 核心只有 1,493 行，真正要学的机制很少；复杂度多在边界和产品层，按路线读就不必通读 15.6 万行。";
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = fieldAt(n, "focus", []);
+    const hasFocus = n > 0 && focus.length > 0;
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", hasFocus && focus.includes(name));
+      el.classList.toggle("dim", hasFocus && !focus.includes(name));
+    }
+    for (const li of moduleItems) {
+      const name = li.dataset.m;
+      li.classList.toggle("active", hasFocus && focus.includes(name));
+      li.classList.toggle("dim", hasFocus && !focus.includes(name));
+    }
+    flag.style.opacity = fieldAt(n, "flag", false) ? "1" : "0";
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    log.innerHTML = '<li class="empty">还没出发。</li>';
+    for (let i = 0; i < n; i++) addLog(steps[i].log);
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    else caption.textContent = INITIAL_CAPTION;
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>

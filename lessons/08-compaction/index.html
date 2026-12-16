@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本子写满了怎么办 · 上下文压缩（pi 第 8 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（账本 + 量尺门 + 剪刀 + 摘要台）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .42; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  .arrow { stroke: #2b2724; stroke-width: 2; fill: none; marker-end: url(#head); }
+  .arrow.dashed { stroke: #d4552f; stroke-dasharray: 7 7; marker-end: url(#headRed); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 7px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 13.5px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.settings { background: #8a8378; }
+  .role.measure { background: #3d6fd4; }
+  .role.trigger { background: #c9a227; }
+  .role.cut { background: #6b5a9c; }
+  .role.summary { background: var(--accent); }
+  .role.entry { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>本子写满了怎么办</h1>
+    <p class="sub">第 8 课 · 本轮问题：对话越聊越长、快把上下文窗口撑满时，harness 怎么决定压、压哪一段、压完丢什么保什么？——看上下文压缩。点「下一步」。</p>
+    <div class="legend">
+      <span>账本 = <b>SessionEntry 路径</b></span>
+      <span>量尺门 = <b>shouldCompact · estimateTokens</b></span>
+      <span>剪刀 = <b>findCutPoint · prepareCompaction</b></span>
+      <span>摘要台 = <b>compact · generateSummary</b></span>
+      <span>写回 = <b>CompactionEntry</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -35 1000 390" role="img" aria-label="场景：长账本经过量尺门判断是否写满，剪刀选切点，摘要台把旧页压成一页摘要，摘要作为 CompactionEntry 写回账本，并保留 recent 条目">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <path class="arrow" d="M 160 150 L 226 150"/>
+      <path class="arrow" d="M 388 150 L 456 150"/>
+      <path class="arrow" d="M 592 150 L 696 150"/>
+      <path class="arrow dashed" d="M 860 196 Q 560 330 104 240"/>
+
+      <!-- 账本 -->
+      <g class="station" id="st-ledger" transform="translate(20,60)">
+        <circle class="halo" cx="70" cy="74" r="68" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="16" y="28" width="108" height="86" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="30" y1="46" x2="110" y2="46" stroke="#8a8378" stroke-width="5"/>
+        <line x1="30" y1="60" x2="110" y2="60" stroke="#8a8378" stroke-width="5"/>
+        <line x1="30" y1="74" x2="110" y2="74" stroke="#8a8378" stroke-width="5"/>
+        <line x1="30" y1="88" x2="110" y2="88" stroke="#8a8378" stroke-width="5"/>
+        <line x1="30" y1="102" x2="90" y2="102" stroke="#8a8378" stroke-width="5"/>
+        <text class="name" x="70" y="142" text-anchor="middle">长账本</text>
+        <text class="subname" x="70" y="160" text-anchor="middle">SessionEntry 路径</text>
+      </g>
+
+      <!-- 量尺门 -->
+      <g class="station" id="st-meter" transform="translate(232,52)">
+        <circle class="halo" cx="78" cy="82" r="74" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="20" width="144" height="102" rx="10" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="18" y="34" width="120" height="26" rx="8" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <rect x="22" y="40" width="86" height="14" rx="5" fill="#2a7f76"/>
+        <line x1="126" y1="38" x2="126" y2="56" stroke="#d4552f" stroke-width="3"/>
+        <text x="78" y="82" text-anchor="middle" font-size="11" fill="#2b2724">contextWindow − reserve</text>
+        <text x="78" y="100" text-anchor="middle" font-size="11" fill="#6b635a">超过 → 该压缩了</text>
+        <text class="name" x="78" y="146" text-anchor="middle">量尺门</text>
+        <text class="subname" x="78" y="164" text-anchor="middle">shouldCompact · estimateTokens</text>
+      </g>
+
+      <!-- 剪刀 -->
+      <g class="station" id="st-cut" transform="translate(462,52)">
+        <circle class="halo" cx="66" cy="82" r="70" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="4" y="20" width="128" height="102" rx="10" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="16" y1="38" x2="120" y2="38" stroke="#8a8378" stroke-width="4"/>
+        <line x1="16" y1="52" x2="120" y2="52" stroke="#8a8378" stroke-width="4"/>
+        <line x1="16" y1="92" x2="120" y2="92" stroke="#8a8378" stroke-width="4"/>
+        <line x1="16" y1="106" x2="120" y2="106" stroke="#8a8378" stroke-width="4"/>
+        <line x1="16" y1="70" x2="120" y2="70" stroke="#d4552f" stroke-width="2.5" stroke-dasharray="6 5"/>
+        <circle cx="52" cy="58" r="10" fill="none" stroke="#2b2724" stroke-width="2.5"/>
+        <circle cx="52" cy="82" r="10" fill="none" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="60" y1="64" x2="94" y2="96" stroke="#2b2724" stroke-width="2.5"/>
+        <line x1="60" y1="76" x2="94" y2="44" stroke="#2b2724" stroke-width="2.5"/>
+        <text class="name" x="66" y="146" text-anchor="middle">剪刀</text>
+        <text class="subname" x="66" y="164" text-anchor="middle">findCutPoint · prepareCompaction</text>
+      </g>
+
+      <!-- 摘要台 -->
+      <g class="station" id="st-summary" transform="translate(702,52)">
+        <circle class="halo" cx="88" cy="82" r="78" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="4" y="20" width="168" height="102" rx="10" fill="#fff3e4" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="20" y="34" width="136" height="72" rx="8" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text x="88" y="52" text-anchor="middle" font-size="10.5" fill="#2b2724">## Goal</text>
+        <text x="88" y="66" text-anchor="middle" font-size="10.5" fill="#2b2724">## Progress</text>
+        <text x="88" y="80" text-anchor="middle" font-size="10.5" fill="#2b2724">## Key Decisions</text>
+        <text x="88" y="94" text-anchor="middle" font-size="10.5" fill="#2b2724">## Next Steps</text>
+        <text class="name" x="88" y="146" text-anchor="middle">摘要台</text>
+        <text class="subname" x="88" y="164" text-anchor="middle">compact · generateSummary</text>
+      </g>
+
+      <!-- 传送包裹 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-64" y="-17" width="128" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+
+      <text class="subname" x="480" y="344" text-anchor="middle">虚线：摘要作为 compaction entry 追加回账本，旧页仍留在文件里</text>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，看这本子怎么从厚变薄，又不丢关键内容。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>压缩过程 <small>关键对象与字段</small></h2>
+      <ol id="board"><li class="empty">还没有开始压缩。</li></ol>
+      <p class="board-note">压缩不是删除历史，而是给模型换一份更短的“当前上下文”。</p>
+    </section>
+    <section class="panel">
+      <h2>动作 <small>每个决定由谁做</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>packages/coding-agent/src/core/compaction/compaction.ts</code> 的 <code>DEFAULT_COMPACTION_SETTINGS</code>（126）/ <code>calculateContextTokens</code>（140）/ <code>getLastAssistantUsage</code>（166）/ <code>estimateTokens</code>（298）/ <code>shouldCompact</code>（267）/ <code>findCutPoint</code>（448）/ <code>SUMMARIZATION_PROMPT</code>（509）/ <code>generateSummary</code>（646）/ <code>prepareCompaction</code>（861）/ <code>compact</code>（954）· <code>branch-summarization.ts</code> 的 <code>generateBranchSummary</code>（308）· <code>session-manager.ts</code> 的 <code>CompactionEntry</code>（91）。</p>
+</div>
+
+<script>
+  const POS = {
+    ledger: { x: 92, y: 150 },
+    meter: { x: 310, y: 150 },
+    cut: { x: 528, y: 150 },
+    summary: { x: 790, y: 150 },
+  };
+
+  const steps = [
+    {
+      from: "ledger", to: "meter", label: "量一量",
+      caption: "什么时候算满：shouldCompact(contextTokens, contextWindow, settings) 只做一次比较——contextTokens > contextWindow − settings.reserveTokens 就压缩。默认 reserveTokens 16384、keepRecentTokens 20000",
+      log: { code: "shouldCompact（compaction.ts:267）· DEFAULT_COMPACTION_SETTINGS（:126）", gloss: "默认 enabled: true；reserveTokens 是给回复留的余量，keepRecentTokens 是压缩后想保留的最近内容" },
+      boardRows: [{ role: "settings", text: "settings = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 }" }],
+      focus: "meter",
+    },
+    {
+      from: "meter", to: "meter", label: "token 怎么估",
+      caption: "量长度的尺子有两把：calculateContextTokens(usage) 优先用 provider 报的 totalTokens，否则把 input/output/cacheRead/cacheWrite 相加；getLastAssistantUsage 会跳过 aborted、error 和全零的用量；没有可靠用量时，estimateTokens 用字符数除以 4 估算，故意偏保守（宁可高估）",
+      log: { code: "calculateContextTokens（:140）· getLastAssistantUsage（:166）· estimateTokens（:298）", gloss: "estimateTokens 按消息角色分别数字符：文本、thinking、toolCall 参数、system sections/toolsAdded 都算" },
+      boardRows: [{ role: "measure", text: "优先：usage.totalTokens；兜底：Σ(字符数 / 4)，偏保守" }],
+      focus: "meter",
+    },
+    {
+      from: "meter", to: "summary", label: "三种触发",
+      caption: "谁按的这个铃：agent-session 的 compaction_start 事件带 reason，只有三种——manual（用户手动）、threshold（越过阈值自动）、overflow（模型报上下文溢出后的补救）",
+      log: { code: "compaction_start { reason: \"manual\" | \"threshold\" | \"overflow\" }", gloss: "见 agent-session.ts:224；手动、阈值、溢出三条路最终都走 compact()" },
+      boardRows: [{ role: "trigger", text: "reason：manual / threshold / overflow" }],
+      focus: "summary",
+    },
+    {
+      from: "ledger", to: "cut", label: "找切点",
+      caption: "切哪一段：findCutPoint(entries, startIndex, endIndex, keepRecentTokens) 从最新往回累加估算大小，够 keepRecentTokens 就停下；切点只能落在 user、assistant 等会进上下文的消息上，绝不切在 toolResult 中间。也可能正好切在一轮对话中间，那就标记 isSplitTurn",
+      log: { code: "findCutPoint（:448）· CutPointResult { firstKeptEntryIndex, turnStartIndex, isSplitTurn }", gloss: "toolResult 不是合法切点；切在 assistant 的工具调用上时，它的 toolResult 会随后一起保留" },
+      boardRows: [{ role: "cut", text: "从最新往回累加，够 keepRecentTokens → 选最近的合法切点；toolResult 不切" }],
+      focus: "cut",
+    },
+    {
+      from: "cut", to: "cut", label: "拆成两堆",
+      caption: "prepareCompaction 把路径拆成要丢的和要留的：firstKeptEntryId、messagesToSummarize（将被摘要丢弃）、turnPrefixMessages（轮次被切开时前半轮）、tokensBefore、previousSummary（上一份摘要素材，便于迭代更新）。如果最后一条已经是 compaction，就不再压",
+      log: { code: "prepareCompaction（:861）· CompactionPreparation", gloss: "previousSummary 让第二次压缩能接着上一份摘要更新，而不是从零再总结" },
+      boardRows: [{ role: "cut", text: "准备结果：{ firstKeptEntryId, messagesToSummarize, turnPrefixMessages, tokensBefore, previousSummary? }" }],
+      focus: "cut",
+    },
+    {
+      from: "cut", to: "summary", label: "固定小标题",
+      caption: "怎么摘要：SUMMARIZATION_PROMPT 要求模型输出固定结构的小节——Goal、Constraints & Preferences、Progress（Done / In Progress / Blocked）、Key Decisions、Next Steps、Critical Context。格式固定，下一轮模型才知道去哪找「目标、进度、决定」",
+      log: { code: "SUMMARIZATION_PROMPT（:509）", gloss: "Goal / Constraints & Preferences / Progress / Key Decisions / Next Steps / Critical Context" },
+      boardRows: [{ role: "summary", text: "固定小节：Goal · Constraints · Progress · Key Decisions · Next Steps · Critical Context" }],
+      focus: "summary",
+    },
+    {
+      from: "summary", to: "summary", label: "生成摘要",
+      caption: "generateSummary / generateSummaryWithUsage 让模型读要丢的那堆消息并产出摘要，completeSummarization 负责收尾；最后把文件操作清单（读过哪些、改过哪些）附进摘要，免得压完之后模型忘了自己碰过哪些文件",
+      log: { code: "generateSummary（:646）· generateSummaryWithUsage（:698）· completeSummarization（:620）", gloss: "摘要里追加读/改文件列表（formatFileOperations），tokensBefore 和 usage 一起记下来" },
+      boardRows: [{ role: "summary", text: "摘要 += 文件操作清单（读过 / 改过的文件）" }],
+      focus: "summary",
+    },
+    {
+      from: "summary", to: "ledger", label: "写回账本",
+      caption: "摘要写回账本时是一条独立的 CompactionEntry：type 为 compaction，带 summary、firstKeptEntryId、tokensBefore，可选 systemMessage（压缩边界处的完整提示词与工具状态）和 usage。它不是普通 message，方便以后一眼找到",
+      log: { code: "CompactionEntry（session-manager.ts:91）", gloss: "appendMessage 不允许直接写压缩摘要消息；压缩用专用入口追加顶层 entry" },
+      boardRows: [{ role: "entry", text: "CompactionEntry { type: \"compaction\", summary, firstKeptEntryId, tokensBefore, systemMessage?, usage? }" }],
+      focus: "ledger",
+    },
+    {
+      from: "summary", to: "ledger", label: "保留最近 + 旧页还在",
+      caption: "读回来：buildContextEntries 找到路径上最新的 compaction，上下文变成「这条摘要 + 从 firstKeptEntryId 起保留的条目 + 它之后的条目」，更早的页不再给模型，但仍留在 JSONL 文件里（可回放）。分叉时 branch-summarization 的 generateBranchSummary 会把被放弃的分支也压成一条 branch_summary。自测：压缩丢了什么、保了什么？→ 丢了旧消息原文，保了结构化摘要、文件操作、最近条目和完整文件历史",
+      log: { code: "buildContextEntries（session-manager.ts:476）· generateBranchSummary（branch-summarization.ts:308）", gloss: "压缩后的上下文 = compaction 摘要消息 + 保留条目；旧条目仍在文件中可查" },
+      boardRows: [{ role: "entry", text: "读上下文 = 最新 compaction 摘要 + firstKeptEntryId 起保留的条目 + 之后的条目" }],
+      focus: "ledger",
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，看这本子怎么从厚变薄，又不丢关键内容。";
+  const END_CAPTION = "自测：什么时候压？→ contextTokens 超过 contextWindow − reserveTokens；切哪？→ 从新往旧攒够 keepRecentTokens 的合法切点，绝不切 toolResult；丢了什么保了什么？→ 丢旧消息原文，保结构化摘要、文件操作、最近条目，完整文件历史仍在 JSONL 里。";
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = n > 0 ? fieldAt(n, "focus", "") : "";
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", name === focus);
+      el.classList.toggle("dim", n > 0 && name !== focus);
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有开始压缩。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>

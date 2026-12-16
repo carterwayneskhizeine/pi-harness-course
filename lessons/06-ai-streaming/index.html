@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>后厨分口上菜 · ai 流式层（pi 第 6 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（切菜台 + 翻译台 + 拼图桌 + 出菜口 + 重试医务室）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .42; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+  .arrow { stroke: #2b2724; stroke-width: 2; fill: none; marker-end: url(#head); }
+  .arrow.dashed { stroke: #d4552f; stroke-dasharray: 7 7; marker-end: url(#headRed); }
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 7px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 13.5px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; background: #8a8378; }
+  .role.bytes { background: #8a8378; }
+  .role.sse { background: #3d6fd4; }
+  .role.adapter { background: var(--accent); }
+  .role.text { background: var(--teal); }
+  .role.delta { background: #c9a227; }
+  .role.snapshot { background: #6b5a9c; }
+  .role.finish { background: var(--teal); }
+  .role.error { background: #b23a2f; }
+  .role.retry { background: #3d6fd4; }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>后厨分口上菜</h1>
+    <p class="sub">第 6 课 · 本轮问题：模型吐回来的只是一串字节，怎么变成统一的流式事件和可用的半截工具参数？——看 ai 流式层。点「下一步」。</p>
+    <div class="legend">
+      <span>切菜台 = <b>SseDecoder</b></span>
+      <span>翻译台 = <b>provider 适配器</b></span>
+      <span>拼图桌 = <b>StreamingJsonParser</b></span>
+      <span>出菜口 = <b>AssistantMessageEventStream</b></span>
+      <span>医务室 = <b>retryAssistantCall</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -35 1000 390" role="img" aria-label="场景：字节流进入切菜台 SseDecoder，变成 ServerSentEvent；翻译台把各家事件翻译成统一事件；拼图桌用 StreamingJsonParser 还原半截工具参数；出菜口交给 AssistantMessageEventStream；右下方是重试判断医务室">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <path class="arrow" d="M 150 150 L 232 150"/>
+      <path class="arrow" d="M 405 150 L 477 150"/>
+      <path class="arrow" d="M 640 150 L 726 150"/>
+      <path class="arrow dashed" d="M 850 190 L 850 232"/>
+
+      <!-- 切菜台 SseDecoder -->
+      <g class="station" id="st-sse" transform="translate(18,58)">
+        <circle class="halo" cx="62" cy="70" r="64" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="16" y="34" width="92" height="64" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="34" y="20" width="56" height="14" rx="5" fill="#8a8378" stroke="#2b2724" stroke-width="2"/>
+        <path d="M 32 62 L 46 62 L 46 78 L 32 78 M 56 62 L 70 62 L 70 78 L 56 78 M 80 62 L 92 62 L 92 78 L 80 78" fill="none" stroke="#2b2724" stroke-width="2.5"/>
+        <text class="name" x="62" y="128" text-anchor="middle">切菜台</text>
+        <text class="subname" x="62" y="146" text-anchor="middle">SseDecoder</text>
+      </g>
+
+      <!-- 翻译台 adapter -->
+      <g class="station" id="st-adapter" transform="translate(238,54)">
+        <circle class="halo" cx="84" cy="74" r="74" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="4" y="30" width="164" height="76" rx="10" fill="#e8f2f0" stroke="#2b2724" stroke-width="2.5"/>
+        <circle cx="48" cy="56" r="14" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <path d="M 26 96 Q 26 78 48 78 Q 70 78 70 96" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="88" y="44" width="60" height="38" rx="6" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <text x="118" y="60" text-anchor="middle" font-size="11" fill="#2b2724">A 家话</text>
+        <text x="118" y="74" text-anchor="middle" font-size="11" fill="#2b2724">→ 统一话</text>
+        <text class="name" x="84" y="132" text-anchor="middle">翻译台</text>
+        <text class="subname" x="84" y="150" text-anchor="middle">provider 适配器</text>
+      </g>
+
+      <!-- 拼图桌 StreamingJsonParser -->
+      <g class="station" id="st-parser" transform="translate(482,54)">
+        <circle class="halo" cx="82" cy="74" r="74" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="2" y="30" width="160" height="76" rx="10" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="20" y="46" width="34" height="28" rx="4" fill="#c9a227" stroke="#2b2724" stroke-width="2"/>
+        <rect x="40" y="58" width="34" height="28" rx="4" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <rect x="66" y="42" width="34" height="28" rx="4" fill="#c9a227" stroke="#2b2724" stroke-width="2"/>
+        <rect x="84" y="60" width="34" height="28" rx="4" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text x="132" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="#2b2724">{ }</text>
+        <text class="name" x="82" y="132" text-anchor="middle">拼图桌</text>
+        <text class="subname" x="82" y="150" text-anchor="middle">StreamingJsonParser</text>
+      </g>
+
+      <!-- 出菜口 AssistantMessageEventStream -->
+      <g class="station" id="st-out" transform="translate(730,54)">
+        <circle class="halo" cx="94" cy="74" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="28" width="176" height="80" rx="10" fill="#fff3e4" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="24" y="44" width="140" height="46" rx="7" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <line x1="38" y1="58" x2="150" y2="58" stroke="#d4552f" stroke-width="3"/>
+        <line x1="38" y1="72" x2="118" y2="72" stroke="#d4552f" stroke-width="3"/>
+        <text class="name" x="94" y="132" text-anchor="middle">出菜口</text>
+        <text class="subname" x="94" y="150" text-anchor="middle">AssistantMessageEventStream</text>
+      </g>
+
+      <!-- 重试医务室 -->
+      <g class="station" id="st-retry" transform="translate(720,244)">
+        <circle class="halo" cx="130" cy="46" r="82" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="8" y="12" width="244" height="70" rx="10" fill="#eef0fb" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="28" y="2" width="204" height="14" rx="5" fill="#3d6fd4" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="130" y="42" text-anchor="middle">重试判断</text>
+        <text class="subname" x="130" y="62" text-anchor="middle">retryAssistantCall · isRetryableAssistantError</text>
+        <text class="subname" x="130" y="102" text-anchor="middle">临时故障 → 退避重试；aborted / 配额 → 不重试</text>
+      </g>
+
+      <!-- 传送包裹 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-66" y="-17" width="132" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="13" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，跟着一块字节流走完这间后厨。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>还原记录 <small>从原始字节到最终参数</small></h2>
+      <ol id="board"><li class="empty">还没有片段进来。</li></ol>
+      <p class="board-note">半截参数只用于预览；最终可信的值来自完成时的一次完整解析。</p>
+    </section>
+    <section class="panel">
+      <h2>流程 <small>每一步是谁在干活</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>packages/ai/src/utils/sse.ts</code> 的 <code>SseDecoder</code>（13）· <code>packages/ai/src/utils/streaming-json.ts</code> 的 <code>StreamingJsonParser</code>（109）/ <code>ToolCallArgumentsStream</code>（452）· <code>packages/ai/src/utils/event-stream.ts</code> 的 <code>AssistantMessageEventStream</code>（97）· <code>packages/ai/src/utils/retry.ts</code> 的 <code>retryAssistantCall</code>（268）与 <code>isRetryableAssistantError</code>（329）· 适配器见 <code>packages/ai/src/api/anthropic-messages.ts</code> 等。</p>
+</div>
+
+<script>
+  const POS = {
+    sse: { x: 80, y: 150 },
+    adapter: { x: 322, y: 150 },
+    parser: { x: 564, y: 150 },
+    out: { x: 824, y: 150 },
+    retry: { x: 850, y: 286 },
+  };
+
+  const steps = [
+    {
+      from: "sse", to: "sse", label: "bytes",
+      caption: "先看入口：模型提供商返回的是网络字节流。SseDecoder.push(bytes) 每次只扫新到的文本、拼出完整事件，end() 收尾；它只做一件事——把任意切开的字节流切成一条条 ServerSentEvent，从不关心模型是谁",
+      log: { code: "SseDecoder.push / end（sse.ts:13）", gloss: "LF / CRLF / CR 都行；空行结束事件；data 多行用 \\n 拼起来" },
+      boardRows: [{ role: "bytes", text: "chunk：data: {\"type\":\"content_block_delta\"…（半条）" }],
+      focus: "sse",
+    },
+    {
+      from: "sse", to: "adapter", label: "ServerSentEvent",
+      caption: "事件成形：每条 ServerSentEvent 有 event 名、data 文本和 raw 原始行；data 是提供商自己的 JSON。下一站是各家适配器，它们才知道这条事件是什么意思",
+      log: { code: "ServerSentEvent { event, data, raw }", gloss: "sse.ts:2：一条事件的三样东西" },
+      boardRows: [{ role: "sse", text: "event = content_block_delta，data = 一行 JSON" }],
+      focus: "adapter",
+    },
+    {
+      from: "adapter", to: "out", label: "统一事件",
+      caption: "翻译成统一事件：适配器把各家的原始事件翻译成同一套 AssistantMessageEvent，推进 AssistantMessageEventStream。不管哪家模型，出了这扇门都说同一种话",
+      log: { code: "适配器 → AssistantMessageEventStream（event-stream.ts:97）", gloss: "text_delta、thinking_delta、toolcall_start / delta / end…" },
+      boardRows: [{ role: "adapter", text: "原始事件 → toolcall_start / toolcall_delta / toolcall_end" }],
+      focus: "adapter",
+    },
+    {
+      from: "out", to: "out", label: "text_delta",
+      caption: "文本边到边用：text_delta 直接累进消息文本，上层马上能看到回复在变长——这就是终端里流式输出的来源",
+      log: { code: "text_delta → message_update", gloss: "部分消息随事件更新，不必等整条回复结束" },
+      boardRows: [{ role: "text", text: "text_delta：\"我来读一下…\" → 消息文本立刻变长" }],
+      focus: "out",
+    },
+    {
+      from: "adapter", to: "parser", label: "toolcall_delta",
+      caption: "工具参数是半截 JSON：模型不能一次给出完整 arguments，toolcall_delta 每次只送一小段。ToolCallArgumentsStream.append(delta) 把碎片交给 StreamingJsonParser.append(delta) 拼图",
+      log: { code: "ToolCallArgumentsStream（streaming-json.ts:452）", gloss: "每个工具调用一个流；原始文本不写进内容块或 transcript" },
+      boardRows: [{ role: "delta", text: "toolcall_delta：{\"path\":\"src/a" }],
+      focus: "parser",
+    },
+    {
+      from: "parser", to: "parser", label: "snapshot()",
+      caption: "拼图规则：StreamingJsonParser 只读每个碎片一次；未闭合的字符串先显示已读到的字符，未闭合的对象先显示已有成员，永远不抛异常。snapshot() 返回此刻的值（再也不变），上层拿它做实时预览",
+      log: { code: "StreamingJsonParser.append / snapshot（:109 / :146）", gloss: "线性时间与内存；没变化的 snapshot 返回旧值" },
+      boardRows: [{ role: "snapshot", text: "snapshot() → { path: \"src/a\" }（先给个能用的值）" }],
+      focus: "parser",
+    },
+    {
+      from: "parser", to: "out", label: "finish()",
+      caption: "流结束时才较真：ToolCallArgumentsStream.finish() 对完整文本做一次 parseToolCallArguments，把格式错误报成 argumentsError；流式过程中只看 snapshot。分别服务「边收边看」和「最终可信」",
+      log: { code: "ToolCallArgumentsStream.finish（:485）", gloss: "完成解析失败会带 argumentsError；半截时只给预览" },
+      boardRows: [{ role: "finish", text: "finish() → parseToolCallArguments(完整文本)" }],
+      focus: "out",
+    },
+    {
+      from: "out", to: "retry", label: "error 消息",
+      caption: "失败也回到消息：连接断了、提供商报错、用户取消，最终都产出 stopReason 为 error 或 aborted 的 AssistantMessage——不抛异常，上层照第 2 课的契约处理",
+      log: { code: "最终 AssistantMessage.stopReason = error / aborted", gloss: "流的事件序列总会走到终态；错误本身也是一条消息" },
+      boardRows: [{ role: "error", text: "失败 → AssistantMessage { stopReason: \"error\" }（不是异常）" }],
+      focus: "retry",
+    },
+    {
+      from: "retry", to: "retry", label: "判断重试",
+      caption: "哪些错误值得重试：retryAssistantCall 看最终消息，isRetryableAssistantError 判断是否临时故障（限流、超时、连接断、5xx 等）；aborted 永不重试，配额/账单类也不重试；可重试就按 retryDelayMs 指数退避并封顶（默认 60s）。自测：SSE、适配器、StreamingJsonParser 各管什么？→ 切事件、翻译、拼半截参数",
+      log: { code: "retryAssistantCall（:268）· isRetryableAssistantError（:329）", gloss: "成功或不可重试就原样返回；退避期间的 abort 也归一成 aborted 消息" },
+      boardRows: [{ role: "retry", text: "临时故障 → 退避重试；aborted / 配额 → 原样返回" }],
+      focus: "retry",
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，跟着一块字节流走完这间后厨。";
+  const END_CAPTION = "自测：SSE 字节流怎么变成事件？→ SseDecoder 按空行切开并解析 event/data；各家差异谁管？→ 适配器翻译成统一 AssistantMessageEvent；半截工具参数怎么来？→ StreamingJsonParser 边收边拼；哪些错误值得重试？→ isRetryableAssistantError 判断临时故障，aborted 和配额类不重试。";
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = n > 0 ? fieldAt(n, "focus", "") : "";
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", name === focus);
+      el.classList.toggle("dim", n > 0 && name !== focus);
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有片段进来。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>

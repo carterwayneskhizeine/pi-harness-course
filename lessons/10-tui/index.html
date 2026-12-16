@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>屏幕只是事件的投影 · tui 的差分渲染（pi 第 10 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（事件源 + 导演 + 组件树 + 屏幕差分）—— */
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .42; }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .name { font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  .arrow { stroke: #2b2724; stroke-width: 2; fill: none; marker-end: url(#head); }
+  .arrow.dashed { stroke: #d4552f; stroke-dasharray: 7 7; marker-end: url(#headRed); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+  .screen-line { stroke: #6b635a; stroke-width: 4; stroke-linecap: round; }
+  .screen-line.new { stroke: #d4552f; }
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 7px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 13.5px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.event { background: #3d6fd4; }
+  .role.director { background: var(--accent); }
+  .role.component { background: #6b5a9c; }
+  .role.frame { background: #c9a227; }
+  .role.diff { background: var(--teal); }
+  .role.special { background: #8a8378; }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  #log li {
+    list-style: none;
+    padding: 7px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>屏幕只是事件的投影</h1>
+    <p class="sub">第 10 课（可选）· 本轮问题：模型在远处想事情，终端屏幕上为什么能流畅地长出文字、又不整屏闪烁？——看 tui 怎么把事件变成组件，再变成一帧一帧的差分。点「下一步」。</p>
+    <div class="legend">
+      <span>事件源 = <b>AgentSessionEvent</b></span>
+      <span>导演 = <b>InteractiveMode.handleEvent</b></span>
+      <span>组件树 = <b>Component.render(width)</b></span>
+      <span>帧 = <b>previousLines / newLines</b></span>
+      <span>差分 = <b>TuiMainScreen.doRender</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -35 1000 395" role="img" aria-label="场景：AgentSession 发出事件流，InteractiveMode 按事件增删改组件，组件树渲染成字符行，TuiMainScreen 与上一帧比较后只重画变化的部分">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <path class="arrow" d="M 157 148 L 227 148"/>
+      <path class="arrow" d="M 401 148 L 467 148"/>
+      <path class="arrow" d="M 633 148 L 701 148"/>
+      <path class="arrow dashed" d="M 858 205 Q 760 300 110 230"/>
+
+      <!-- 事件源 -->
+      <g class="station" id="st-events" transform="translate(18,52)">
+        <circle class="halo" cx="70" cy="80" r="72" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="14" y="28" width="112" height="86" rx="10" fill="#eef0fb" stroke="#2b2724" stroke-width="2.5"/>
+        <circle cx="34" cy="52" r="6" fill="#3d6fd4"/>
+        <circle cx="34" cy="72" r="6" fill="#3d6fd4"/>
+        <circle cx="34" cy="92" r="6" fill="#3d6fd4"/>
+        <line x1="50" y1="52" x2="108" y2="52" stroke="#2b2724" stroke-width="2"/>
+        <line x1="50" y1="72" x2="108" y2="72" stroke="#2b2724" stroke-width="2"/>
+        <line x1="50" y1="92" x2="94" y2="92" stroke="#2b2724" stroke-width="2"/>
+        <text class="name" x="70" y="142" text-anchor="middle">事件源</text>
+        <text class="subname" x="70" y="160" text-anchor="middle">AgentSessionEvent</text>
+      </g>
+
+      <!-- 导演 -->
+      <g class="station" id="st-director" transform="translate(238,52)">
+        <circle class="halo" cx="84" cy="80" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="6" y="28" width="156" height="86" rx="10" fill="#fff3e4" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="22" y="42" width="56" height="58" rx="6" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text x="50" y="66" text-anchor="middle" font-size="10.5" fill="#2b2724">switch</text>
+        <text x="50" y="82" text-anchor="middle" font-size="10.5" fill="#2b2724">event.type</text>
+        <path d="M 94 58 L 142 58 M 94 78 L 142 78 M 94 98 L 128 98" stroke="#2b2724" stroke-width="2.5"/>
+        <text class="name" x="84" y="142" text-anchor="middle">导演</text>
+        <text class="subname" x="84" y="160" text-anchor="middle">InteractiveMode.handleEvent</text>
+      </g>
+
+      <!-- 组件树 -->
+      <g class="station" id="st-components" transform="translate(474,52)">
+        <circle class="halo" cx="80" cy="80" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="4" y="20" width="152" height="102" rx="10" fill="#f7efe2" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="62" y="30" width="36" height="22" rx="5" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <line x1="80" y1="52" x2="42" y2="70" stroke="#2b2724" stroke-width="2"/>
+        <line x1="80" y1="52" x2="118" y2="70" stroke="#2b2724" stroke-width="2"/>
+        <rect x="20" y="70" width="44" height="22" rx="5" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <rect x="96" y="70" width="44" height="22" rx="5" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+        <text x="42" y="85" text-anchor="middle" font-size="10" fill="#2b2724">chat</text>
+        <text x="118" y="85" text-anchor="middle" font-size="10" fill="#2b2724">footer</text>
+        <text x="80" y="112" text-anchor="middle" font-size="10.5" fill="#6b635a">render(width) → lines</text>
+        <text class="name" x="80" y="142" text-anchor="middle">组件树</text>
+        <text class="subname" x="80" y="160" text-anchor="middle">Component · Container</text>
+      </g>
+
+      <!-- 屏幕帧 -->
+      <g class="station" id="st-screen" transform="translate(708,42)">
+        <circle class="halo" cx="106" cy="90" r="88" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <rect x="2" y="20" width="208" height="118" rx="10" fill="#2b2724" stroke="#2b2724" stroke-width="2.5"/>
+        <rect x="14" y="34" width="184" height="90" rx="4" fill="#faf6ef"/>
+        <line class="screen-line" x1="26" y1="48" x2="150" y2="48"/>
+        <line class="screen-line" x1="26" y1="62" x2="170" y2="62"/>
+        <line class="screen-line" x1="26" y1="76" x2="132" y2="76"/>
+        <line class="screen-line new" x1="26" y1="90" x2="158" y2="90"/>
+        <line class="screen-line new" x1="26" y1="104" x2="104" y2="104"/>
+        <text x="106" y="132" text-anchor="middle" font-size="10.5" fill="#fff">previousLines vs newLines → 只画变的那几行</text>
+        <text class="name" x="106" y="166" text-anchor="middle">屏幕帧</text>
+        <text class="subname" x="106" y="184" text-anchor="middle">TuiMainScreen · 差分渲染</text>
+      </g>
+
+      <!-- 终端 -->
+      <g id="terminal" transform="translate(510,270)">
+        <rect x="0" y="0" width="220" height="58" rx="10" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text x="110" y="24" text-anchor="middle" font-size="12" font-weight="700" fill="#2b2724">终端字节：只写 firstChanged…lastChanged</text>
+        <text x="110" y="43" text-anchor="middle" font-size="10.5" fill="#6b635a">不是整屏重画；宽度/高度变化才 fullRender(true)</text>
+      </g>
+
+      <!-- 传送包裹 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-66" y="-17" width="132" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，跟着一个事件走到终端屏幕上。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>事件到屏幕 <small>每一步留下什么</small></h2>
+      <ol id="board"><li class="empty">屏幕还安静。</li></ol>
+      <p class="board-note">组件只负责把宽度变成字符串行；写终端的是差分渲染器。</p>
+    </section>
+    <section class="panel">
+      <h2>动作 <small>每一步对应哪个函数</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>packages/coding-agent/src/core/agent-session.ts</code> 的 <code>AgentSessionEvent</code>（211）· <code>modes/interactive/interactive-mode.ts</code> 的 <code>handleEvent</code>（3662）· <code>packages/tui/src/tui.ts</code> 的 <code>Component</code>（124）/ <code>Container</code> 与未变子树复用（449–457、506）/ <code>requestRender</code>（1266）/ <code>renderFrame</code>（1297）/ <code>compositeOverlays</code>（1652）· <code>tui-main-screen.ts</code> 的 <code>TuiMainScreen</code>（142）/ <code>previousLines</code>（144）/ 差分查找 <code>firstChanged</code>（457）/ <code>expandChangedRangeForKittyImages</code>（313）。</p>
+</div>
+
+<script>
+  const POS = {
+    events: { x: 88, y: 148 },
+    director: { x: 322, y: 148 },
+    components: { x: 554, y: 148 },
+    screen: { x: 860, y: 156 },
+  };
+
+  const steps = [
+    {
+      from: "events", to: "director", label: "AgentSessionEvent",
+      caption: "事件源：AgentSession 持续广播 AgentSessionEvent——message_start、message_update、tool_execution_start、queue_update、entry_appended、agent_settled… 界面订阅这套事件，不伸手去翻 agent 的内部状态",
+      log: { code: "AgentSessionEvent（agent-session.ts:211）", gloss: "界面是所有监听器之一；同一套事件还能喂给 JSON 输出或 RPC 客户端" },
+      boardRows: [{ role: "event", text: "message_start · message_update · entry_appended · queue_update …" }],
+      focus: "director",
+    },
+    {
+      from: "director", to: "components", label: "switch event.type",
+      caption: "导演按事件改组件：InteractiveMode.handleEvent 用 switch 区分 event.type——消息开始就加聊天组件，工具事件更新状态提示，entry_appended 补条目，改完调用 ui.requestRender() 预约重画",
+      log: { code: "InteractiveMode.handleEvent（interactive-mode.ts:3662）", gloss: "handleEvent 只增删改组件和状态；它不自己拼字符，也不自己写终端" },
+      boardRows: [{ role: "director", text: "switch (event.type) → 增删改组件 → this.ui.requestRender()" }],
+      focus: "components",
+    },
+    {
+      from: "components", to: "components", label: "render(width)",
+      caption: "组件只回答一个问题：给定宽度，你现在长成哪些行？Component 接口的 render(width) 返回字符串数组；组件可以缓存并返回同一个数组（调用方不许修改）。输入事件交给 handleInput / handleMouse，组件完全不接触终端",
+      log: { code: "Component { render(width): readonly string[]; handleInput?; handleMouse? }（tui.ts:124）", gloss: "render 是纯的：同样的组件状态和宽度 → 同样的行" },
+      boardRows: [{ role: "component", text: "Component.render(width) → readonly string[]；可复用缓存数组" }],
+      focus: "components",
+    },
+    {
+      from: "components", to: "components", label: "Container 复用",
+      caption: "整棵树怎么算：Container 依次让子组件渲染，并记住每个孩子上一帧的行。一个孩子如果返回同一个数组（引用没变），整棵子树按引用复用、不逐行比较、不重新分配；长对话里大多数容器每帧都没变",
+      log: { code: "Container / renderChildLines（tui.ts:449–457、:506）", gloss: "没变的子树几乎零成本；返回新数组才需要逐行比较" },
+      boardRows: [{ role: "component", text: "Container：子组件返回同一数组 → 按引用复用，不重新分配" }],
+      focus: "components",
+    },
+    {
+      from: "director", to: "screen", label: "requestRender()",
+      caption: "先打标记，再合并成帧：requestRender() 把 contentChanged 置为 true，用 process.nextTick 排一次 scheduleRender（连续的更新会合并进同一帧）；renderFrame 调 doRender() 并记录这一帧的耗时",
+      log: { code: "TUI.requestRender（tui.ts:1266）· renderFrame（:1297）", gloss: "一帧内的多次事件只触发一次渲染；用户输入可插队立即渲染" },
+      boardRows: [{ role: "frame", text: "requestRender() → contentChanged = true → nextTick → scheduleRender() → doRender()" }],
+      focus: "screen",
+    },
+    {
+      from: "components", to: "screen", label: "newLines",
+      caption: "和上一帧比：TuiMainScreen 保存着上一帧的 previousLines。新的一帧渲染出 newLines 后，从第 0 行扫到两者较长者的末尾，逐个比 previousLines[i] 和 newLines[i]（同一字符串引用也算相等），找出 firstChanged 和 lastChanged",
+      log: { code: "TuiMainScreen.previousLines（tui-main-screen.ts:144）· 差分查找（:457）", gloss: "老行和新行逐行比较；找不到不同就只更新硬件光标位置并保存本帧" },
+      boardRows: [{ role: "frame", text: "上一帧 previousLines 与 newLines 逐行比较 → firstChanged / lastChanged" }],
+      focus: "screen",
+    },
+    {
+      from: "screen", to: "screen", label: "只画变的那段",
+      caption: "只重画变化的行：从 firstChanged 开始写终端转义序列，最常见的情况是只在末尾追加几行；如果一行都没变，连写终端都省了。但终端宽度变化会让所有行重新折行，所以必须 fullRender(true)；高度变化通常也要整屏重排（Termux 软键盘除外）",
+      log: { code: "doRender：firstChanged → 局部重绘；widthChanged / heightChanged → fullRender(true)", gloss: "clearOnShrink 等设置也可以要求整屏清空；其余情况尽量只碰变化的行" },
+      boardRows: [{ role: "diff", text: "只写 firstChanged…lastChanged 的终端字节；宽度/高度变化 → fullRender(true)" }],
+      focus: "screen",
+    },
+    {
+      from: "screen", to: "screen", label: "特殊行",
+      caption: "特殊内容：终端图片（Kitty 图协议）占多行，变化范围要往外扩到图片整块（expandChangedRangeForKittyImages）；浮层 overlay 先合成进内容行再参与差分；硬件光标位置单独算，和文字内容是不是变了无关",
+      log: { code: "expandChangedRangeForKittyImages（:313）· compositeOverlays（tui.ts:1652）· positionHardwareCursor", gloss: "图片、浮层、光标是差分流里的三类特例，不能按普通文本行处理" },
+      boardRows: [{ role: "special", text: "图片行扩范围 · overlay 先合成再比较 · 硬件光标单独定位" }],
+      focus: "screen",
+    },
+    {
+      from: "events", to: "screen", label: "完整链路",
+      caption: "收尾：三个概念分清——agent loop 完全不知道 TUI 存在；TUI 也完全不知道模型存在。事件流是协议，组件树把状态算成字符画，差分渲染再把字符画变成终端字节。自测：终端为什么不闪？→ 只从 firstChanged 重画变化行；组件为什么不直接写终端？→ render 只产出行，才能比较和复用。",
+      log: { code: "AgentSessionEvent → handleEvent → render(width) → previousLines diff → 终端", gloss: "事件是协议，组件是投影，差分渲染是最后一步搬运" },
+      boardRows: [{ role: "diff", text: "事件（协议）→ 组件树（字符画）→ 差分渲染（只写变化行）" }],
+      focus: "screen",
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，跟着一个事件走到终端屏幕上。";
+  const END_CAPTION = "自测：事件、组件、差分渲染各是什么角色？→ 事件是界面与核心之间的协议；组件把状态和宽度算成字符行；差分渲染比较上一帧，只把变化的行写成终端字节。";
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const focus = n > 0 ? fieldAt(n, "focus", "") : "";
+    for (const el of document.querySelectorAll(".station")) {
+      const name = el.id.replace("st-", "");
+      el.classList.toggle("active", name === focus);
+      el.classList.toggle("dim", n > 0 && name !== focus);
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">屏幕还安静。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) { applyState(0); playStep(0); return; }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+
+  applyState(0);
+</script>
+</body>
+</html>
