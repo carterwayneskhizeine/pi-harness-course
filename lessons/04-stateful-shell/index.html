@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>谁在管账本 · Agent 状态外壳（pi 第 4 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（大厅经理）—— */
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 14px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.system { background: #8a8378; }
+  .role.user { background: #3d6fd4; }
+  .role.assistant { background: var(--accent); }
+  .role.toolResult { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #log li {
+    list-style: none;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+
+  /* SVG 内部 */
+  .figure { transition: transform .3s ease; transform-box: fill-box; transform-origin: center; }
+  .station.active .figure { transform: scale(1.1); }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .45; }
+  .name { font-size: 16px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+  .dashline { stroke-dasharray: 6 6; animation: dash 1.4s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -24; } }
+
+  /* 营业牌 */
+  #opSign rect { transition: fill .3s ease; }
+  #opSignText { font-size: 15px; font-weight: 700; fill: #fff; }
+  .queue-box rect { transition: fill .3s ease; }
+  .queue-box.full rect { fill: #fdece5; stroke: var(--accent); }
+  .queue-count { font-size: 15px; font-weight: 700; fill: var(--muted); }
+  .queue-box.full .queue-count { fill: var(--accent); }
+
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>谁在管账本</h1>
+    <p class="sub">第 4 课 · 本轮问题：循环无状态，那 steering / follow-up 队列和 isStreaming 由谁在什么时刻改？——答案是这位大厅经理 Agent。点「下一步」。</p>
+    <div class="legend">
+      <span>你 = <b>用户</b></span>
+      <span>经理台 = <b>Agent</b></span>
+      <span>营业牌 = <b>isStreaming</b></span>
+      <span>插话队 = <b>steeringQueue</b></span>
+      <span>加单队 = <b>followUpQueue</b></span>
+      <span>厨房 = <b>runLoop（无状态）</b></span>
+      <span>真账本 = <b>_state.messages</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -45 1000 375" role="img" aria-label="场景：你、经理台、厨房、账本墙；下方是插话队和加单队两支队列">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2a7f76"/>
+        </marker>
+      </defs>
+
+      <!-- 主线上箭头 -->
+      <line x1="112" y1="165" x2="150" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="385" y1="165" x2="550" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="760" y1="165" x2="800" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <!-- 队列虚线：入队/出队归经理与循环协调 -->
+      <path class="dashline" d="M 270 215 C 300 252, 350 262, 396 252" fill="none" stroke="#2a7f76" stroke-width="2" marker-end="url(#headTeal)"/>
+      <text class="subname" x="330" y="326" text-anchor="middle">队列由经理管，循环来取</text>
+      <path class="dashline" d="M 548 252 C 572 272, 592 248, 598 228" fill="none" stroke="#2a7f76" stroke-width="2" marker-end="url(#headTeal)"/>
+
+      <!-- 你 -->
+      <g class="station" id="st-you" transform="translate(20,70)">
+        <circle class="halo" cx="45" cy="70" r="55" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <circle cx="45" cy="30" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 17 105 L 17 72 Q 17 56 45 56 Q 73 56 73 72 L 73 105" fill="#d4552f" stroke="#2b2724" stroke-width="2.5"/>
+        </g>
+        <text class="name" x="45" y="136" text-anchor="middle">你</text>
+        <text class="subname" x="45" y="156" text-anchor="middle">用户</text>
+      </g>
+
+      <!-- 经理台（Agent） -->
+      <g class="station" id="st-manager" transform="translate(150,40)">
+        <circle class="halo" cx="130" cy="100" r="78" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <!-- 营业牌 -->
+        <g id="opSign">
+          <rect id="opSignRect" x="50" y="-34" width="130" height="30" rx="8" fill="#8a8378" stroke="#2b2724" stroke-width="2"/>
+          <text id="opSignText" x="115" y="-13" text-anchor="middle">已打烊</text>
+        </g>
+        <g class="figure">
+          <circle cx="115" cy="30" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 107 46 L 115 52 L 123 46" fill="none" stroke="#2b2724" stroke-width="2"/>
+          <path d="M 82 105 L 82 72 Q 82 56 115 56 Q 148 56 148 72 L 148 105" fill="#2a7f76" stroke="#2b2724" stroke-width="2.5"/>
+        </g>
+        <!-- 经理桌 -->
+        <rect x="45" y="102" width="170" height="22" rx="5" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <rect x="185" y="62" width="24" height="32" rx="4" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+        <line x1="189" y1="70" x2="205" y2="70" stroke="#2b2724" stroke-width="1.5"/>
+        <line x1="189" y1="78" x2="205" y2="78" stroke="#2b2724" stroke-width="1.5"/>
+        <line x1="189" y1="86" x2="199" y2="86" stroke="#2b2724" stroke-width="1.5"/>
+        <text class="name" x="130" y="150" text-anchor="middle">经理台</text>
+        <text class="subname" x="130" y="170" text-anchor="middle">Agent：营业牌 + 两支队列 + 刹车 + 真账本</text>
+      </g>
+
+      <!-- 厨房（循环） -->
+      <g class="station" id="st-kitchen" transform="translate(555,60)">
+        <circle class="halo" cx="95" cy="75" r="70" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="70" y="-12" width="48" height="18" rx="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="70" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="95" cy="-16" r="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="120" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="95" cy="34" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 67 105 L 67 74 Q 67 58 95 58 Q 123 58 123 74 L 123 105" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 84 80 Q 95 72 106 80" fill="none" stroke="#d4552f" stroke-width="3"/>
+          <path d="M 106 80 Q 115 80 115 90 Q 115 100 104 98" fill="none" stroke="#d4552f" stroke-width="3"/>
+        </g>
+        <text class="name" x="95" y="126" text-anchor="middle">厨房</text>
+        <text class="subname" x="95" y="146" text-anchor="middle">runLoop（无状态循环）</text>
+        <text class="subname" x="95" y="163" text-anchor="middle">拿快照和回调干活</text>
+      </g>
+
+      <!-- 真账本 -->
+      <g class="station" id="st-ledger" transform="translate(795,55)">
+        <circle class="halo" cx="90" cy="85" r="72" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="35" y="10" width="120" height="125" rx="8" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="35" y1="10" x2="35" y2="135" stroke="#2b2724" stroke-width="2"/>
+          <line x1="52" y1="40" x2="140" y2="40" stroke="#8a8378" stroke-width="2"/>
+          <line x1="52" y1="62" x2="140" y2="62" stroke="#8a8378" stroke-width="2"/>
+          <line x1="52" y1="84" x2="140" y2="84" stroke="#8a8378" stroke-width="2"/>
+          <line x1="52" y1="106" x2="120" y2="106" stroke="#8a8378" stroke-width="2"/>
+        </g>
+        <text class="name" x="95" y="166" text-anchor="middle">真账本</text>
+        <text class="subname" x="95" y="186" text-anchor="middle">_state.messages</text>
+      </g>
+
+      <!-- 队伍区（两支队列） -->
+      <g class="station" id="st-queue" transform="translate(400,230)">
+        <circle class="halo" cx="100" cy="40" r="85" fill="#d4552f" opacity="0" fill-opacity=".06" stroke="#d4552f" stroke-width="2"/>
+        <g class="queue-box" id="steerBox">
+          <rect x="10" y="0" width="180" height="36" rx="10" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+          <text x="26" y="23" font-size="14" font-weight="700" fill="#2b2724">插话队 steering</text>
+          <text id="steerCount" class="queue-count" x="165" y="23" text-anchor="end">0</text>
+        </g>
+        <g class="queue-box" id="followBox">
+          <rect x="10" y="44" width="180" height="36" rx="10" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+          <text x="26" y="67" font-size="14" font-weight="700" fill="#2b2724">加单队 follow-up</text>
+          <text id="followCount" class="queue-count" x="165" y="67" text-anchor="end">0</text>
+        </g>
+      </g>
+
+      <!-- 传递物 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-56" y="-17" width="112" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="13.5" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，看经理台怎么管账本、队列和营业牌。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>真账本 <small>_state.messages：只在 message_end 时增长</small></h2>
+      <ol id="board"><li class="empty">还没有内容。</li></ol>
+      <p class="board-note">循环手里是快照抄本（createContextSnapshot slice），真账本只由经理的 processEvents 在 message_end 时 push（agent.ts:591–594）。</p>
+    </section>
+    <section class="panel">
+      <h2>广播与回调 <small>event / agent.ts 里的关键时刻</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>agent.ts</code> 的 <code>PendingMessageQueue</code>（151–182）、<code>createLoopConfig</code>（481–521）、<code>runWithLifecycle</code>（523–546）、<code>handleRunFailure</code>（548–564）、<code>finishRun</code>（566–572）、<code>processEvents</code>（581–628）。对应测试：<code>test/agent.test.ts</code> 的 should await async subscribers before prompt resolves / waitForIdle should wait for async subscribers / should support steering message queue / should support follow-up message queue / previews the next selected queued messages without consuming them。</p>
+</div>
+
+<script>
+  // 包裹落点（与 SVG 坐标一致）
+  const POS = {
+    you: { x: 90, y: 165 },
+    manager: { x: 270, y: 165 },
+    queue: { x: 475, y: 214 },
+    kitchen: { x: 640, y: 165 },
+    ledger: { x: 880, y: 165 },
+  };
+
+  // 9 步剧本；sign 是营业牌三态：open 营业中 / closing 等听众 / closed 已打烊
+  const steps = [
+    {
+      from: "you", to: "manager", label: "prompt：开始营业",
+      caption: "你调用 agent.prompt()：经理先亮起「营业中」牌（isStreaming = true）、建好急诊刹车（AbortController）、占住 activeRun 这唯一一把锁——再调 prompt() 会直接报错",
+      log: { code: "runWithLifecycle（agent.ts:523–546）", gloss: "占 activeRun；isStreaming = true；errorMessage 清零" },
+      boardRows: [{ role: "user", text: "帮我处理今天的点单" }],
+      sign: "open", steer: 0, follow: 0,
+    },
+    {
+      from: "manager", to: "kitchen", label: "账本快照",
+      caption: "经理把账本复制一份（createContextSnapshot 对 messages/tools 各 slice）交给厨房的 runLoop，并附一袋回调：getSteeringMessages / getFollowUpMessages 就是 () => 队列.drain()——循环自己无状态，队列全在经理手里",
+      log: { code: "createContextSnapshot（:474）· createLoopConfig（:481）", gloss: "快照 + 回调袋；循环不知道「队列」是什么" },
+      sign: "open", steer: 0, follow: 0,
+    },
+    {
+      from: "you", to: "queue", label: "插话：慢一点",
+      caption: "你中途调用 agent.steer()：经理只把话放进「插话队」，不打断厨房。取用模式由 QueueMode 决定：默认 one-at-a-time，也可 all；peekQueuedMessages 只预览不消费",
+      log: { code: "steer() → steeringQueue.enqueue（:313）· QueueMode", gloss: "入队不改账本、不打断厨房" },
+      sign: "open", steer: 1, follow: 0,
+    },
+    {
+      from: "queue", to: "kitchen", label: "插话出队",
+      caption: "这一轮工具刚跑完，厨房按约定来问有没有插话（getSteeringMessages → steeringQueue.drain）：话立刻钉进账本，进入下一轮请求——不用等整个 run 结束",
+      log: { code: "getSteeringMessages（:512–518）", gloss: "循环只来取，队列的增减归经理" },
+      boardRows: [{ role: "user", text: "插话：慢一点，先看库存" }],
+      sign: "open", steer: 0, follow: 0,
+    },
+    {
+      from: "you", to: "queue", label: "加单：做完叫我",
+      caption: "你追加「做完告诉我」用 agent.followUp()：话进另一支「加单队」。它只在厨房真的没活可干时才取（getFollowUpMessages）——插话是打断，加单是等收尾",
+      log: { code: "followUp() → followUpQueue.enqueue（:318）", gloss: "两支队列分开，时机不同" },
+      sign: "open", steer: 0, follow: 1,
+    },
+    {
+      from: "queue", to: "kitchen", label: "加单出队",
+      caption: "厨房没料单、没插话，本来要收工——最后一问：有加单吗？（getFollowUpMessages）加单队出队、钉进账本，再开一轮请求",
+      log: { code: "getFollowUpMessages（:519）", gloss: "继续还是收工，由经理的队列说了算" },
+      boardRows: [{ role: "user", text: "加单：做完告诉我结果" }],
+      sign: "open", steer: 0, follow: 0,
+    },
+    {
+      from: "kitchen", to: "manager", label: "agent_end 广播",
+      caption: "厨房宣布收工（agent_end）：经理的 reducer（processEvents）先把 _state 更新，再按订阅顺序逐个 await 所有 listener——此刻「营业中」牌还亮着，因为听众的收尾还没讲完",
+      log: { code: "processEvents（agent.ts:581–628）", gloss: "先改 _state，再 await listener(event, signal)；message_end 时才 push 进账本（:591）" },
+      sign: "closing", steer: 0, follow: 0,
+    },
+    {
+      caption: "等所有 agent_end listener 都讲完，runWithLifecycle 的 finally 才调 finishRun()：熄牌（isStreaming = false）、清掉 streamingMessage 和 pendingToolCalls、activeRun 兑现——此时 waitForIdle() 和 prompt() 才返回。自测：isStreaming 何时变 false？答：agent_end 听众全部 settle 之后",
+      log: { code: "finally → finishRun（:543、:566）", gloss: "「打烊」不等于「空闲」：以 listener 结算为准" },
+      sign: "closed", steer: 0, follow: 0,
+    },
+    {
+      from: "kitchen", to: "manager", label: "故障兜底",
+      caption: "兜底：厨房流程自己崩了，经理 handleRunFailure 亲自补写 4 条广播（message_start → message_end → turn_end → agent_end），errorMessage 从 turn_end 的 assistant 消息记下；reset() 只清对话、保留系统底稿；continue() 在末尾是 assistant 时先看队列",
+      log: { code: "handleRunFailure（:548–564）· reset · continue", gloss: "不管剧本怎么走，账本和营业牌始终归经理管" },
+      sign: "closed", steer: 0, follow: 0,
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const opSignRect = document.getElementById("opSignRect");
+  const opSignText = document.getElementById("opSignText");
+  const steerCount = document.getElementById("steerCount");
+  const followCount = document.getElementById("followCount");
+  const steerBox = document.getElementById("steerBox");
+  const followBox = document.getElementById("followBox");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，看经理台怎么管账本、队列和营业牌。";
+  const END_CAPTION = "自测：isStreaming 什么时候才变回 false？——agent_end 的所有 listener settle 之后（finishRun）。队列、刹车、营业牌、真账本都归经理（Agent），循环只拿快照和回调干活。";
+  const SIGN = { open: { text: "营业中", color: "#d4552f" }, closing: { text: "等听众…", color: "#c9a227" }, closed: { text: "已打烊", color: "#8a8378" } };
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    const sign = SIGN[fieldAt(n, "sign", "closed")];
+    opSignRect.setAttribute("fill", sign.color);
+    opSignText.textContent = sign.text;
+    const steer = fieldAt(n, "steer", 0);
+    const follow = fieldAt(n, "follow", 0);
+    steerCount.textContent = String(steer);
+    followCount.textContent = String(follow);
+    steerBox.classList.toggle("full", steer > 0);
+    followBox.classList.toggle("full", follow > 0);
+  }
+
+  function highlight(name) {
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active");
+    if (name) stationEl(name).classList.add("active");
+  }
+
+  function dimPast(stepIndex) {
+    const touched = steps.slice(0, stepIndex).flatMap(s => [s.from, s.to]).filter(Boolean);
+    const now = steps[stepIndex];
+    const focus = new Set([...touched.slice(-2), now && now.from, now && now.to].filter(Boolean));
+    for (const el of document.querySelectorAll(".station")) {
+      el.classList.toggle("dim", !focus.has(el.id.replace("st-", "")));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from || !step.to) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;   // 最后一步再点一次即回到第一步
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    highlight(step.to || step.from);
+    dimPast(i);
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有内容。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active", "dim");
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      highlight(last.to || last.from);
+      dimPast(n - 1);
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) {
+      applyState(0);
+      playStep(0);
+      return;
+    }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+</script>
+</body>
+</html>

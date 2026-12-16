@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>墙上的工具清单 · transcript 与 proxy（pi 第 5 课）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d4552f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+  /* —— 本课场景样式（菜单墙 + 电话线）—— */
+
+  #board li {
+    list-style: none;
+    background: var(--paper);
+    border: 1.5px solid #e0d5b8;
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    animation: pop .35s ease;
+    font-size: 14px;
+  }
+  .role { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: #fff; flex: none; }
+  .role.system { background: #8a8378; }
+  .role.user { background: #3d6fd4; }
+  .role.assistant { background: var(--accent); }
+  .role.toolResult { background: var(--teal); }
+  .board-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  #log li {
+    list-style: none;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4dccd;
+    animation: pop .35s ease;
+    font-size: 14px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    background: #f1ece2;
+    padding: 2px 8px;
+    border-radius: 6px;
+    flex: none;
+    max-width: 250px;
+  }
+  .gloss { color: var(--muted); font-size: 13px; }
+  .empty { color: #b5aca0; font-size: 13px; padding: 8px 2px; }
+
+  /* SVG 内部 */
+  .figure { transition: transform .3s ease; transform-box: fill-box; transform-origin: center; }
+  .station.active .figure { transform: scale(1.1); }
+  .station .halo { opacity: 0; transition: opacity .3s; }
+  .station.active .halo { opacity: 1; }
+  .station { transition: opacity .3s; }
+  .station.dim { opacity: .45; }
+  .name { font-size: 16px; font-weight: 700; fill: var(--ink); }
+  .subname { font-size: 11.5px; fill: var(--muted); }
+  #parcel { transition: transform .95s cubic-bezier(.45,.05,.35,1), opacity .4s ease; }
+
+  /* 电话线（SSE） */
+  #wire { opacity: .3; transition: opacity .3s ease; }
+  #wire.active { opacity: 1; animation: flow 1s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -16; } }
+
+  /* 墙上便条 */
+  #wallNoteRect { transition: fill .3s ease; }
+  #wallNoteText { font-size: 12px; font-weight: 700; fill: var(--ink); }
+
+  /* 远程厨房状态屏 */
+  #remoteScreen rect { transition: fill .3s ease; }
+  #remoteScreenText { font-size: 12px; font-weight: 700; fill: var(--ink); }
+  #remoteScreen.error rect { fill: var(--accent); }
+  #remoteScreen.error #remoteScreenText { fill: #fff; }
+
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>墙上的工具清单</h1>
+    <p class="sub">第 5 课 · 本轮问题：为什么工具声明要放进 transcript？SSE 流怎么满足同一个 StreamFn 契约？——前半场看菜单墙，后半场看电话线。点「下一步」。</p>
+    <div class="legend">
+      <span>可执行清单 = <b>context.tools</b></span>
+      <span>菜单墙 = <b>transcript 的 system 消息</b></span>
+      <span>增量 = <b>toolsAdded / toolsRemoved</b></span>
+      <span>主厨 = <b>模型（只看账本）</b></span>
+      <span>电话线 = <b>SSE（POST /api/stream）</b></span>
+      <span>远程厨房 = <b>proxy 服务器</b></span>
+      <span>契约 = <b>StreamFn（错误编码成事件）</b></span>
+    </div>
+  </header>
+
+  <section class="stage">
+    <svg viewBox="0 -45 1000 330" role="img" aria-label="场景：可执行清单、菜单墙、主厨和远程厨房，主厨与远程厨房之间连着一条电话线">
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#2b2724"/>
+        </marker>
+        <marker id="headRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#d4552f"/>
+        </marker>
+      </defs>
+
+      <line x1="140" y1="165" x2="206" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line x1="396" y1="165" x2="476" y2="165" stroke="#2b2724" stroke-width="2" marker-end="url(#head)"/>
+      <line id="wire" class="wire" x1="636" y1="178" x2="756" y2="178" stroke="#d4552f" stroke-width="2.5" stroke-dasharray="8 8" marker-end="url(#headRed)"/>
+      <text class="subname" x="696" y="200" text-anchor="middle">SSE 电话线</text>
+
+      <!-- 可执行清单 -->
+      <g class="station" id="st-tools" transform="translate(15,70)">
+        <circle class="halo" cx="55" cy="65" r="60" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="24" y="18" width="62" height="80" rx="8" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="40" y="10" width="30" height="14" rx="5" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="37" y1="42" x2="73" y2="42" stroke="#2b2724" stroke-width="2"/>
+          <line x1="37" y1="58" x2="73" y2="58" stroke="#2b2724" stroke-width="2"/>
+          <line x1="37" y1="74" x2="63" y2="74" stroke="#2b2724" stroke-width="2"/>
+        </g>
+        <text class="name" x="55" y="136" text-anchor="middle">可执行清单</text>
+        <text class="subname" x="55" y="154" text-anchor="middle">context.tools</text>
+      </g>
+
+      <!-- 菜单墙（transcript） -->
+      <g class="station" id="st-wall" transform="translate(210,55)">
+        <circle class="halo" cx="90" cy="65" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="0" y="8" width="180" height="122" rx="10" fill="#f3ede2" stroke="#2b2724" stroke-width="2.5"/>
+          <rect x="24" y="30" width="132" height="50" rx="6" fill="#fff9e8" stroke="#2b2724" stroke-width="2"/>
+          <rect id="wallNoteRect" x="34" y="38" width="112" height="34" rx="4" fill="#fff" stroke="#e0d5b8" stroke-width="1.5"/>
+          <text id="wallNoteText" x="90" y="59" text-anchor="middle">未写菜单</text>
+        </g>
+        <text class="name" x="90" y="146" text-anchor="middle">菜单墙</text>
+        <text class="subname" x="90" y="164" text-anchor="middle">transcript（system 消息）</text>
+      </g>
+
+      <!-- 主厨（模型） -->
+      <g class="station" id="st-chef" transform="translate(480,65)">
+        <circle class="halo" cx="80" cy="65" r="60" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="56" y="-12" width="48" height="18" rx="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="56" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="80" cy="-16" r="10" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="104" cy="-10" r="9" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="80" cy="34" r="23" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <path d="M 52 105 L 52 74 Q 52 58 80 58 Q 108 58 108 74 L 108 105" fill="#fff" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="66" y1="78" x2="94" y2="78" stroke="#d4552f" stroke-width="3"/>
+          <line x1="68" y1="88" x2="92" y2="88" stroke="#d4552f" stroke-width="3"/>
+        </g>
+        <text class="name" x="80" y="136" text-anchor="middle">主厨</text>
+        <text class="subname" x="80" y="154" text-anchor="middle">模型（只读账本）</text>
+      </g>
+
+      <!-- 远程厨房（proxy 服务器） -->
+      <g class="station" id="st-remote" transform="translate(760,55)">
+        <circle class="halo" cx="95" cy="65" r="76" fill="#d4552f" opacity="0" fill-opacity=".08" stroke="#d4552f" stroke-width="2"/>
+        <g class="figure">
+          <rect x="0" y="18" width="78" height="100" rx="8" fill="#e8e2f5" stroke="#2b2724" stroke-width="2.5"/>
+          <line x1="0" y1="52" x2="78" y2="52" stroke="#2b2724" stroke-width="2"/>
+          <line x1="0" y1="84" x2="78" y2="84" stroke="#2b2724" stroke-width="2"/>
+          <circle cx="14" cy="35" r="4" fill="#2a7f76"/>
+          <circle cx="14" cy="68" r="4" fill="#2a7f76"/>
+          <circle cx="14" cy="100" r="4" fill="#c9a227"/>
+          <line x1="30" y1="35" x2="62" y2="35" stroke="#2b2724" stroke-width="2"/>
+          <line x1="30" y1="68" x2="62" y2="68" stroke="#2b2724" stroke-width="2"/>
+          <line x1="30" y1="100" x2="62" y2="100" stroke="#2b2724" stroke-width="2"/>
+          <!-- 天线 -->
+          <line x1="39" y1="18" x2="39" y2="-8" stroke="#2b2724" stroke-width="2.5"/>
+          <circle cx="39" cy="-10" r="5" fill="#d4552f" stroke="#2b2724" stroke-width="2"/>
+          <path d="M 22 -16 Q 39 -28 56 -16" fill="none" stroke="#2b2724" stroke-width="2"/>
+          <!-- 状态屏 -->
+          <g id="remoteScreen">
+            <rect x="90" y="44" width="104" height="40" rx="7" fill="#fff" stroke="#2b2724" stroke-width="2"/>
+            <text id="remoteScreenText" x="142" y="69" text-anchor="middle">等请求</text>
+          </g>
+        </g>
+        <text class="name" x="95" y="146" text-anchor="middle">远程厨房</text>
+        <text class="subname" x="95" y="164" text-anchor="middle">proxy 服务器（streamProxy）</text>
+      </g>
+
+      <!-- 传递物 -->
+      <g id="parcel" opacity="0" transform="translate(0,0)">
+        <rect x="-62" y="-17" width="124" height="34" rx="9" fill="#fff9e8" stroke="#2b2724" stroke-width="2.5"/>
+        <text id="parcelText" x="0" y="6" text-anchor="middle" font-size="13" font-weight="700" fill="#2b2724"></text>
+      </g>
+    </svg>
+  </section>
+
+  <div class="stagebar">
+    <p id="caption">点「下一步」，先看菜单墙，再看电话线。</p>
+    <div class="btns">
+      <button id="prev" disabled>上一步</button>
+      <button id="next" class="primary">下一步</button>
+      <span id="stepinfo">0 / 9</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>账本 <small>transcript：模型能看到的全部内容</small></h2>
+      <ol id="board"><li class="empty">还没有内容。</li></ol>
+      <p class="board-note">工具清单写在 system 消息里（toolsAdded / toolsRemoved 增量）——会话日志只靠 transcript 就能完整重放。</p>
+    </section>
+    <section class="panel">
+      <h2>广播 <small>event / SSE：两边说的是同一套语言</small></h2>
+      <ul id="log"><li class="empty">安静。</li></ul>
+    </section>
+  </div>
+
+  <p class="footnote">本页对应真实源码：<code>agent-loop.ts</code> 的 <code>declareToolChanges</code>（342–372）· pi-ai 的 <code>getToolStateChanges</code> / <code>getCurrentTools</code> / <code>toToolDeclaration</code>（<code>packages/ai/src/utils/transcript.ts</code>）· <code>proxy.ts</code> 的 <code>streamProxy</code>（108）与 <code>processProxyEvent</code>（261）。对应测试：<code>test/proxy.test.ts</code> 的 preserves tool-call metadata received only on toolcall_end / processes terminal metadata when the event is not newline-terminated / emits an error instead of hanging when the stream ends without a terminal event / shows growing partial arguments without keeping the raw text on the block, in linear time。</p>
+</div>
+
+<script>
+  // 包裹落点（与 SVG 坐标一致）
+  const POS = {
+    tools: { x: 70, y: 158 },
+    wall: { x: 300, y: 158 },
+    chef: { x: 560, y: 158 },
+    remote: { x: 855, y: 158 },
+  };
+
+  // 9 步剧本。场景字段（note/wire/remote）每步都显式声明，
+  // 保证「界面状态 = 已播放步数的函数」，回退时重放即可。
+  const steps = [
+    {
+      from: "tools", to: "wall", label: "对比清单",
+      caption: "每个请求前循环跑 declareToolChanges：把后厨「能执行的工具」（context.tools）和账本墙上「已经写过的菜单」比一比——模型只能看账本，所以可用工具必须写在账本里",
+      log: { code: "declareToolChanges（agent-loop.ts:342）", gloss: "对比：可执行集合 vs 已提交转录的当前工具" },
+      boardRows: [{ role: "system", text: "墙上菜单（初始）：读仓库" }],
+      note: "菜单：读仓库", wire: false, remote: "idle",
+    },
+    {
+      from: "tools", to: "wall", label: "差值：增 / 减",
+      caption: "差值算成两份名单：toolsAdded / toolsRemoved（getToolStateChanges；定义变了的工具算先撤后增）。两边一模一样时什么都不写——unchanged 直接返回原消息",
+      log: { code: "getToolStateChanges · toolsAdded / toolsRemoved", gloss: "只写增量，不重抄全菜单" },
+      note: "＋读仓库 · 无变化不写", wire: false, remote: "idle",
+    },
+    {
+      from: "wall", to: "chef", label: "新便条",
+      caption: "有变化就在第一条非 system 的待处理消息前插一条 system 消息，只写增量。模型拿到的 transcript 里就有它能点的全部菜——新会话也一样：首条 system 消息声明初始工具清单",
+      log: { code: "withToolChanges · system message（:368）", gloss: "首条 system 消息声明 toolsAdded；pi-ai normalizeContext / createInitialSystemMessage" },
+      boardRows: [{ role: "system", text: "system（增量）：＋读仓库 · －计算器" }],
+      note: "system：＋读仓库", wire: false, remote: "idle",
+    },
+    {
+      from: "tools", to: "wall", label: "草稿意图",
+      caption: "若调用方已经塞了一条待处理 system 消息：把它当「草稿意图」，先按 NO_CHANGES 重算，再以已提交账本为基线对比，用新的差值覆盖它——重放账本后模型看到的恰好等于 context.tools",
+      log: { code: "pending system → 以已提交转录 + NO_CHANGES 为基线（:351–365）", gloss: "重放总能得到恰好等于可执行集合的工具清单" },
+      note: "草稿 → 重算覆盖", wire: false, remote: "idle",
+    },
+    {
+      caption: "为什么要这样：transcript 是唯一能重放的真相——模型的决定只依赖账本内容（system 消息里的 toolsAdded/toolsRemoved）；会话日志、持久化、回放不用依赖任何隐藏的侧信道",
+      log: { code: "重放：getCurrentTools / getCurrentSystemMessage", gloss: "system 消息既是模型的输入，也是可回放的记录" },
+      note: "账本 = 唯一真相", wire: false, remote: "idle",
+    },
+    {
+      from: "chef", to: "remote", label: "POST /api/stream",
+      caption: "第二个边界案例：StreamFn 契约也能过网络。streamProxy 返回同一个 AssistantMessageEventStream，后台 fetch POST {proxyUrl}/api/stream（Bearer token），服务器按行推回 SSE（data: {...}）",
+      log: { code: "streamProxy（proxy.ts:108）", gloss: "同一个 StreamFn 签名：model, context, options" },
+      note: "账本 = 唯一真相", wire: true, remote: "streaming",
+    },
+    {
+      from: "remote", to: "chef", label: "SSE 事件（无 partial）",
+      caption: "服务器省带宽不传 partial：客户端用 processProxyEvent 重建——text/thinking delta 累加，toolcall_delta 用 ToolCallArgumentsStream 增量拼参数；done/error 到达才算见到终态（sawTerminalEvent）",
+      log: { code: "processProxyEvent · ToolCallArgumentsStream（proxy.ts:261、:180）", gloss: "一条条 SSE 事件，还原成和本地流一样的事件序列" },
+      note: "账本 = 唯一真相", wire: true, remote: "streaming",
+    },
+    {
+      from: "remote", to: "chef", label: "error 事件",
+      caption: "契约照样成立：非 2xx 的 JSON 错误、fetch 失败、用户 abort（reader.cancel）、流提前结束（没见到 done/error → 「Connection closed by proxy server before the response completed」）——全部编码成 error 事件（reason 为 error 或 aborted）并 stream.end()，绝不让异常飞出",
+      log: { code: "catch → stream.push({ type: \"error\" }) · stream.end()", gloss: "回到第 2 课：错误是消息，不是抛出去的异常" },
+      note: "账本 = 唯一真相", wire: true, remote: "error",
+    },
+    {
+      caption: "收尾：六份文件各司其职——机制（agent-loop）、契约（StreamFn/types）、状态（Agent）、远程传输（proxy）；自测：为什么工具声明进 transcript？→ 会话可重放、模型只读账本；proxy 怎么满足 StreamFn？→ 同一套事件序列 + 把失败编码成 error 事件",
+      log: { code: "第 5 轮边界案例完成", gloss: "agent-loop.ts 无状态机制 / types.ts 契约 / agent.ts 外壳 / proxy.ts 传输" },
+      note: "全五轮完成", wire: false, remote: "done",
+    },
+  ];
+
+  const parcel = document.getElementById("parcel");
+  const parcelText = document.getElementById("parcelText");
+  const board = document.getElementById("board");
+  const log = document.getElementById("log");
+  const caption = document.getElementById("caption");
+  const stepinfo = document.getElementById("stepinfo");
+  const prevBtn = document.getElementById("prev");
+  const nextBtn = document.getElementById("next");
+  const wallNoteText = document.getElementById("wallNoteText");
+  const wire = document.getElementById("wire");
+  const remoteScreen = document.getElementById("remoteScreen");
+  const remoteScreenText = document.getElementById("remoteScreenText");
+
+  let current = 0;
+
+  const INITIAL_CAPTION = "点「下一步」，先看菜单墙，再看电话线。";
+  const END_CAPTION = "自测：为什么工具声明放进 transcript？→ 会话只靠账本就能重放，模型只看账本；SSE 流怎么满足 StreamFn 契约？→ 同一套事件序列，把失败也编码成 error 事件。";
+  const REMOTE_TEXT = { idle: "等请求", streaming: "SSE 推送中…", error: "error 事件", done: "done 终态" };
+
+  function stationEl(name) { return document.getElementById("st-" + name); }
+
+  function fieldAt(n, key, fallback) {
+    for (let i = n - 1; i >= 0; i--) {
+      if (steps[i][key] !== undefined) return steps[i][key];
+    }
+    return fallback;
+  }
+
+  function applyScene(n) {
+    wallNoteText.textContent = fieldAt(n, "note", "未写菜单");
+    const wireOn = fieldAt(n, "wire", false);
+    wire.classList.toggle("active", wireOn);
+    const remote = fieldAt(n, "remote", "idle");
+    remoteScreen.classList.toggle("error", remote === "error");
+    remoteScreenText.textContent = REMOTE_TEXT[remote];
+  }
+
+  function highlight(name) {
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active");
+    if (name) stationEl(name).classList.add("active");
+  }
+
+  function dimPast(stepIndex) {
+    const touched = steps.slice(0, stepIndex).flatMap(s => [s.from, s.to]).filter(Boolean);
+    const now = steps[stepIndex];
+    const focus = new Set([...touched.slice(-2), now && now.from, now && now.to].filter(Boolean));
+    for (const el of document.querySelectorAll(".station")) {
+      el.classList.toggle("dim", !focus.has(el.id.replace("st-", "")));
+    }
+  }
+
+  function moveParcel(step) {
+    if (!step.from || !step.to) return;
+    parcelText.textContent = step.label;
+    parcel.setAttribute("opacity", "1");
+    const p = POS[step.from];
+    parcel.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const q = POS[step.to];
+      parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    }));
+  }
+
+  function addBoardRow(row) {
+    board.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "role " + row.role;
+    tag.textContent = row.role;
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(row.text));
+    board.appendChild(li);
+  }
+
+  function addLog(entry) {
+    log.querySelector(".empty")?.remove();
+    const li = document.createElement("li");
+    const code = document.createElement("span");
+    code.className = "code";
+    code.textContent = entry.code;
+    const gloss = document.createElement("span");
+    gloss.className = "gloss";
+    gloss.textContent = entry.gloss;
+    li.appendChild(code);
+    li.appendChild(gloss);
+    log.appendChild(li);
+    li.scrollIntoView({ block: "nearest" });
+  }
+
+  function updateButtons() {
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = false;   // 最后一步再点一次即回到第一步
+  }
+
+  function playStep(i) {
+    const step = steps[i];
+    current = i + 1;
+    highlight(step.to || step.from);
+    dimPast(i);
+    moveParcel(step);
+    if (step.boardRows) step.boardRows.forEach(addBoardRow);
+    addLog(step.log);
+    applyScene(current);
+    caption.textContent = step.caption;
+    stepinfo.textContent = current + " / " + steps.length;
+    updateButtons();
+  }
+
+  function applyState(n) {
+    board.innerHTML = '<li class="empty">还没有内容。</li>';
+    log.innerHTML = '<li class="empty">安静。</li>';
+    for (const el of document.querySelectorAll(".station")) el.classList.remove("active", "dim");
+    for (let i = 0; i < n; i++) {
+      if (steps[i].boardRows) steps[i].boardRows.forEach(addBoardRow);
+      addLog(steps[i].log);
+    }
+
+    const last = n > 0 ? steps[n - 1] : null;
+    if (last) {
+      highlight(last.to || last.from);
+      dimPast(n - 1);
+      let parcelStep = null;
+      for (let i = n - 1; i >= 0; i--) if (steps[i].from) { parcelStep = steps[i]; break; }
+      if (parcelStep) placeParcelInstantly(parcelStep);
+      else parcel.setAttribute("opacity", "0");
+      caption.textContent = n === steps.length ? END_CAPTION : last.caption;
+    } else {
+      parcel.setAttribute("opacity", "0");
+      caption.textContent = INITIAL_CAPTION;
+    }
+    applyScene(n);
+    stepinfo.textContent = n + " / " + steps.length;
+    current = n;
+    updateButtons();
+  }
+
+  function placeParcelInstantly(step) {
+    parcelText.textContent = step.label;
+    const q = POS[step.to];
+    parcel.style.transition = "none";
+    parcel.style.transform = `translate(${q.x}px, ${q.y}px)`;
+    parcel.setAttribute("opacity", "1");
+    parcel.getBoundingClientRect();
+    parcel.style.transition = "";
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current >= steps.length) {
+      applyState(0);
+      playStep(0);
+      return;
+    }
+    playStep(current);
+    if (current === steps.length) caption.textContent = END_CAPTION;
+  });
+  prevBtn.addEventListener("click", () => {
+    if (current > 0) applyState(current - 1);
+  });
+</script>
+</body>
+</html>
