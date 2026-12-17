@@ -6,13 +6,9 @@
 
 | 内容 | 链接 |
 |---|---|
-| 起点数据：pi 各模块代码量统计 | [如果你说的"核心"是 Agent 怎么循环干活](https://whitenote.goldierill.com/share/cmw5g2uit0030bbkmb1otq8se) |
+| 起点数据：pi 各模块代码量统计 | [Agent 怎么循环干活](https://whitenote.goldierill.com/share/cmw5g2uit0030bbkmb1otq8se) |
 | 第 0 篇：五轮带读计划 | [pi harness 带读计划](https://whitenote.goldierill.com/share/cmxqccfas00029wkmlikyo2l3) |
 | 续课计划（第 0、6–10 课） | [pi harness 课件续课计划](https://whitenote.goldierill.com/share/cmxqkwbp200139wkmy00a9sx0) |
-| 图解 1/4：分层地图（Mermaid） | [flowchart](https://whitenote.goldierill.com/share/cmxqcjbq100089wkmkmb7qnxm) |
-| 图解 2/4：runLoop 双循环（Mermaid） | [flowchart](https://whitenote.goldierill.com/share/cmxqcjcaz00099wkm5jiik1h4) |
-| 图解 3/4：一次 prompt 的完整时序（Mermaid） | [sequenceDiagram](https://whitenote.goldierill.com/share/cmxqcjd79000a9wkmbva3a0vl) |
-| 图解 4/4：事件流即状态同步协议（Mermaid） | [flowchart](https://whitenote.goldierill.com/share/cmxqcjdud000b9wkm8f9g6xpn) |
 
 ## 打开方式
 
